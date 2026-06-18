@@ -1,0 +1,10 @@
+XPS_VB_Analyzer/
+│
+├── main.py              # 程序入口
+├── core/
+│   ├── __init__.py
+│   └── data_loader.py   # 负责解析 XPS txt 文件
+└── ui/
+    ├── __init__.py
+    ├── main_window.py   # PyQt6 界面布局与逻辑
+    └── canvas.py        # Matplotlib 画布组件
