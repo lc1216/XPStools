@@ -1,6 +1,10 @@
 """
 xps_database.py - XPS 元素物理规范、背景算法、数学模型与参数数据库
-严格遵循国际 XPS 分析规范（自旋-轨道简并度、Coster-Kronig 展宽、卫星峰物理约束、V 2p & O 1s 联合解叠）
+包含:
+1. Fe 2p: 推荐 8 峰工程约束模型 (解决 713 eV 多重态下凹) & 常规 6 峰模型
+2. P 2p: 单相 2 峰 & 双相 4 峰
+3. V 2p & O 1s: V3+ 单相联合解叠 & V3+/V4+ 双相联合解叠
+4. Mo 3d: 单相 2 峰 / 双相 4 峰 / 全价态 6 峰
 """
 import numpy as np
 
@@ -47,11 +51,97 @@ def get_trapz_func():
     return getattr(np, 'trapezoid', getattr(np, 'trapz', None))
 
 # ==============================================================================
-# 1. Fe 2p 模型与后处理函数
+# 1. Fe 2p 推荐 8 峰工程约束模型 (解决 713 eV 多重态下凹)
 # ==============================================================================
-def fe2p_model(x, fe2_pos, fe2_h, fe3_pos, fe3_h, sat1_pos, sat1_h, split,
-               fwhm_fe2, fwhm_fe3, fwhm_sat1, fwhm_sat2, 
-               ratio_12, fwhm_12_factor, sat2_h_ratio):
+def fe2p_8peak_model(x, fe2_pos, fe2_h, fe3_pos, fe3_h, fe3_mult_shift, fe3_mult_ratio,
+                     sat1_pos, sat1_h, split, fwhm_fe2, fwhm_fe3, fwhm_sat1, fwhm_sat2,
+                     ratio_12, fwhm_12_factor, sat2_h_ratio):
+    fwhm_fe2_12 = fwhm_fe2 * fwhm_12_factor
+    fwhm_fe3_12 = fwhm_fe3 * fwhm_12_factor
+
+    # 2p3/2 主峰、713 eV 多重态伴峰、卫星峰
+    y_fe2_32 = pseudo_voigt(x, fe2_pos, fe2_h, fwhm_fe2)
+    y_fe3_32 = pseudo_voigt(x, fe3_pos, fe3_h, fwhm_fe3)
+    y_fe3_mult_32 = pseudo_voigt(x, fe3_pos + fe3_mult_shift, fe3_h * fe3_mult_ratio, fwhm_fe3 * 1.05)
+    y_sat1 = pseudo_voigt(x, sat1_pos, sat1_h, fwhm_sat1)
+
+    # 2p1/2 各对应伴峰
+    y_fe2_12 = pseudo_voigt(x, fe2_pos + split, fe2_h * ratio_12, fwhm_fe2_12)
+    y_fe3_12 = pseudo_voigt(x, fe3_pos + split, fe3_h * ratio_12, fwhm_fe3_12)
+    y_fe3_mult_12 = pseudo_voigt(x, fe3_pos + fe3_mult_shift + split, fe3_h * fe3_mult_ratio * ratio_12, fwhm_fe3_12 * 1.05)
+    y_sat2 = pseudo_voigt(x, sat1_pos + split, sat1_h * sat2_h_ratio, fwhm_sat2)
+
+    return y_fe2_32 + y_fe3_32 + y_fe3_mult_32 + y_sat1 + y_fe2_12 + y_fe3_12 + y_fe3_mult_12 + y_sat2
+
+def fe2p_8peak_postprocess(x, y_raw, bg, popt):
+    fe2_pos, fe2_h, fe3_pos, fe3_h, fe3_mult_shift, fe3_mult_ratio, sat1_pos, sat1_h, split, fwhm_fe2, fwhm_fe3, fwhm_sat1, fwhm_sat2, ratio_12, fwhm_12_factor, sat2_h_ratio = popt
+    fwhm_fe2_12 = fwhm_fe2 * fwhm_12_factor
+    fwhm_fe3_12 = fwhm_fe3 * fwhm_12_factor
+
+    y_fe2_32 = pseudo_voigt(x, fe2_pos, fe2_h, fwhm_fe2)
+    y_fe3_32 = pseudo_voigt(x, fe3_pos, fe3_h, fwhm_fe3)
+    y_fe3_mult_32 = pseudo_voigt(x, fe3_pos + fe3_mult_shift, fe3_h * fe3_mult_ratio, fwhm_fe3 * 1.05)
+    y_sat1 = pseudo_voigt(x, sat1_pos, sat1_h, fwhm_sat1)
+
+    y_fe2_12 = pseudo_voigt(x, fe2_pos + split, fe2_h * ratio_12, fwhm_fe2_12)
+    y_fe3_12 = pseudo_voigt(x, fe3_pos + split, fe3_h * ratio_12, fwhm_fe3_12)
+    y_fe3_mult_12 = pseudo_voigt(x, fe3_pos + fe3_mult_shift + split, fe3_h * fe3_mult_ratio * ratio_12, fwhm_fe3_12 * 1.05)
+    y_sat2 = pseudo_voigt(x, sat1_pos + split, sat1_h * sat2_h_ratio, fwhm_sat2)
+
+    y_total = y_fe2_32 + y_fe3_32 + y_fe3_mult_32 + y_sat1 + y_fe2_12 + y_fe3_12 + y_fe3_mult_12 + y_sat2 + bg
+
+    trapz = get_trapz_func()
+    area_fe2 = trapz(y_fe2_32, x)
+    area_fe3 = trapz(y_fe3_32 + y_fe3_mult_32, x)  # Fe3+ 总面积包含主峰与 713 eV 多重态伴峰
+    pct_fe2 = (area_fe2 / (area_fe2 + area_fe3)) * 100.0
+    pct_fe3 = 100.0 - pct_fe2
+
+    peaks_plot = [
+        (y_fe2_32 + bg, '#0284c7', '#38bdf8'),       # Fe2+ 2p3/2
+        (y_fe3_32 + bg, '#ea580c', '#fb923c'),       # Fe3+ 2p3/2 Main
+        (y_fe3_mult_32 + bg, '#c2410c', '#fdba74'),  # Fe3+ 2p3/2 Mult (~713 eV)
+        (y_sat1 + bg,   '#059669', '#34d399'),       # Sat1
+        (y_fe2_12 + bg, '#0284c7', '#38bdf8'),       # Fe2+ 2p1/2
+        (y_fe3_12 + bg, '#ea580c', '#fb923c'),       # Fe3+ 2p1/2 Main
+        (y_fe3_mult_12 + bg, '#c2410c', '#fdba74'),  # Fe3+ 2p1/2 Mult
+        (y_sat2 + bg,   '#059669', '#34d399')        # Sat2
+    ]
+    labels_info = [
+        (fe2_pos, np.max(y_fe2_32 + bg), f'{fe2_pos:.2f} $\\mathrm{{(Fe^{{2+}})}}$', '#0284c7'),
+        (fe3_pos, np.max(y_fe3_32 + bg), f'{fe3_pos:.2f} $\\mathrm{{(Fe^{{3+}})}}$', '#ea580c'),
+        (fe3_pos + fe3_mult_shift, np.max(y_fe3_mult_32 + bg), f'{fe3_pos+fe3_mult_shift:.2f}', '#c2410c'),
+        (sat1_pos, np.max(y_sat1 + bg), f'{sat1_pos:.2f} (Sat)', '#059669')
+    ]
+    report = (
+        f"===== Fe 2p 拟合结果 (推荐 8 峰工程约束模型) =====\n\n"
+        f"• Fe²⁺ 2p3/2: {fe2_pos:.2f} eV (FWHM: {fwhm_fe2:.2f})\n"
+        f"• Fe³⁺ 2p3/2 主峰: {fe3_pos:.2f} eV (FWHM: {fwhm_fe3:.2f})\n"
+        f"• Fe³⁺ 713 eV 多重态伴峰: {fe3_pos+fe3_mult_shift:.2f} eV (位移: +{fe3_mult_shift:.2f} eV, 面积比: {fe3_mult_ratio:.2f})\n"
+        f"• Sat1 卫星峰: {sat1_pos:.2f} eV (FWHM: {fwhm_sat1:.2f})\n"
+        f"• 自旋轨道裂分能 (Split): {split:.2f} eV\n"
+        f"• Sat2 (2p1/2): {sat1_pos+split:.2f} eV (FWHM: {fwhm_sat2:.2f})\n\n"
+        f"==== 价态相对占比 ====\n"
+        f"• Fe²⁺ 相对占比: {pct_fe2:.1f} %\n"
+        f"• Fe³⁺ 相对占比: {pct_fe3:.1f} %\n"
+    )
+    export_headers = [
+        "Binding_Energy_eV", "Raw_Intensity", "Shirley_Background", "Total_Fit",
+        "Fe2+_2p3_2", "Fe3+_2p3_2_Main", "Fe3+_2p3_2_Mult", "Sat1_2p3_2", 
+        "Fe2+_2p1_2", "Fe3+_2p1_2_Main", "Fe3+_2p1_2_Mult", "Sat2_2p1_2"
+    ]
+    export_columns = [
+        x, y_raw, bg, y_total, 
+        y_fe2_32 + bg, y_fe3_32 + bg, y_fe3_mult_32 + bg, y_sat1 + bg, 
+        y_fe2_12 + bg, y_fe3_12 + bg, y_fe3_mult_12 + bg, y_sat2 + bg
+    ]
+    return y_total, peaks_plot, labels_info, report, export_headers, export_columns
+
+# ==============================================================================
+# 2. Fe 2p 常规 6 峰模型 (保留)
+# ==============================================================================
+def fe2p_6peak_model(x, fe2_pos, fe2_h, fe3_pos, fe3_h, sat1_pos, sat1_h, split,
+                     fwhm_fe2, fwhm_fe3, fwhm_sat1, fwhm_sat2, 
+                     ratio_12, fwhm_12_factor, sat2_h_ratio):
     fwhm_fe2_12 = fwhm_fe2 * fwhm_12_factor
     fwhm_fe3_12 = fwhm_fe3 * fwhm_12_factor
     y_fe2_32 = pseudo_voigt(x, fe2_pos, fe2_h, fwhm_fe2)
@@ -62,7 +152,7 @@ def fe2p_model(x, fe2_pos, fe2_h, fe3_pos, fe3_h, sat1_pos, sat1_h, split,
     y_sat2   = pseudo_voigt(x, sat1_pos + split, sat1_h * sat2_h_ratio, fwhm_sat2)    
     return y_fe2_32 + y_fe3_32 + y_fe2_12 + y_fe3_12 + y_sat1 + y_sat2
 
-def fe2p_postprocess(x, y_raw, bg, popt):
+def fe2p_6peak_postprocess(x, y_raw, bg, popt):
     fe2_pos, fe2_h, fe3_pos, fe3_h, sat1_pos, sat1_h, split, fwhm_fe2, fwhm_fe3, fwhm_sat1, fwhm_sat2, ratio_12, fwhm_12_factor, sat2_h_ratio = popt
     fwhm_fe2_12 = fwhm_fe2 * fwhm_12_factor
     fwhm_fe3_12 = fwhm_fe3 * fwhm_12_factor
@@ -92,7 +182,7 @@ def fe2p_postprocess(x, y_raw, bg, popt):
         (sat1_pos, np.max(y_sat1 + bg), f'{sat1_pos:.2f} (Sat)', '#059669')
     ]
     report = (
-        f"===== Fe 2p 拟合结果 (物理约束版) =====\n\n"
+        f"===== Fe 2p 拟合结果 (常规 6 峰模型) =====\n\n"
         f"• Fe²⁺ 2p3/2: {fe2_pos:.2f} eV (FWHM: {fwhm_fe2:.2f})\n"
         f"• Fe³⁺ 2p3/2: {fe3_pos:.2f} eV (FWHM: {fwhm_fe3:.2f})\n"
         f"• Sat1 (2p3/2): {sat1_pos:.2f} eV (FWHM: {fwhm_sat1:.2f})\n"
@@ -110,7 +200,7 @@ def fe2p_postprocess(x, y_raw, bg, popt):
     return y_total, peaks_plot, labels_info, report, export_headers, export_columns
 
 # ==============================================================================
-# 2. P 2p 模型与后处理函数
+# 3. P 2p 模型与后处理函数
 # ==============================================================================
 def p2p_single_model(x, p_pos, p_h, split, fwhm_p):
     y_p_32 = pseudo_voigt(x, p_pos, p_h, fwhm_p)
@@ -186,18 +276,10 @@ def p2p_dual_postprocess(x, y_raw, bg, popt):
     return y_total, peaks_plot, labels_info, report, export_headers, export_columns
 
 # ==============================================================================
-# 3. V 2p & O 1s 联合解叠模型与后处理函数
+# 4. V 2p & O 1s 联合解叠模型与后处理函数
 # ==============================================================================
 def v2p_o1s_single_sat_model(x, v3_pos, v3_h, sat_pos, sat_h, o_latt_pos, o_latt_h, o_surf_pos, o_surf_h,
                              split, fwhm_v3, fwhm_sat, fwhm_olatt, fwhm_osurf, fwhm_12_factor):
-    """
-    V 2p & O 1s 全局联合解叠模型 (V³⁺ + Sat + O 1s 双峰)
-    - V 2p3/2 (~516.2 eV)
-    - V 2p1/2 (V3_pos + split ~523.6 eV, 面积锁定 0.5×, 宽带展宽)
-    - V Satellites (~521.2 eV)
-    - O 1s Lattice (~530.8 eV)
-    - O 1s Surface/Adsorbed (~532.2 eV)
-    """
     fwhm_v3_12 = fwhm_v3 * fwhm_12_factor
     y_v3_32 = pseudo_voigt(x, v3_pos, v3_h, fwhm_v3)
     y_v3_12 = pseudo_voigt(x, v3_pos + split, v3_h * 0.5, fwhm_v3_12)
@@ -220,8 +302,6 @@ def v2p_o1s_single_sat_postprocess(x, y_raw, bg, popt):
 
     trapz = get_trapz_func()
     area_v3_32 = trapz(y_v3_32, x)
-    area_olatt = trapz(y_olatt, x)
-    area_osurf = trapz(y_osurf, x)
 
     peaks_plot = [
         (y_v3_32 + bg, '#0284c7', '#38bdf8'), # V3+ 2p3/2
@@ -256,9 +336,6 @@ def v2p_o1s_single_sat_postprocess(x, y_raw, bg, popt):
 
 def v2p_o1s_dual_sat_model(x, v3_pos, v3_h, v4_pos, v4_h, sat_pos, sat_h, o_latt_pos, o_latt_h, o_surf_pos, o_surf_h,
                            split, fwhm_v3, fwhm_v4, fwhm_sat, fwhm_olatt, fwhm_osurf, fwhm_12_factor):
-    """
-    V 2p & O 1s 全局联合解叠模型 (V³⁺ / V⁴⁺ 混合相 + Sat + O 1s 双峰)
-    """
     fwhm_v3_12 = fwhm_v3 * fwhm_12_factor
     fwhm_v4_12 = fwhm_v4 * fwhm_12_factor
     y_v3_32 = pseudo_voigt(x, v3_pos, v3_h, fwhm_v3)
@@ -329,15 +406,192 @@ def v2p_o1s_dual_sat_postprocess(x, y_raw, bg, popt):
     export_columns = [x, y_raw, bg, y_total, y_v3_32 + bg, y_v4_32 + bg, y_sat + bg, y_v3_12 + bg, y_v4_12 + bg, y_olatt + bg, y_osurf + bg]
     return y_total, peaks_plot, labels_info, report, export_headers, export_columns
 
+# ==============================================================================
+# 5. Mo 3d 模型与后处理函数
+# ==============================================================================
+def mo3d_single_model(x, mo6_pos, mo6_h, split, fwhm_mo6):
+    y_mo6_52 = pseudo_voigt(x, mo6_pos, mo6_h, fwhm_mo6)
+    y_mo6_32 = pseudo_voigt(x, mo6_pos + split, mo6_h * 0.6667, fwhm_mo6)
+    return y_mo6_52 + y_mo6_32
+
+def mo3d_single_postprocess(x, y_raw, bg, popt):
+    mo6_pos, mo6_h, split, fwhm_mo6 = popt
+    y_mo6_52 = pseudo_voigt(x, mo6_pos, mo6_h, fwhm_mo6)
+    y_mo6_32 = pseudo_voigt(x, mo6_pos + split, mo6_h * 0.6667, fwhm_mo6)
+    y_total = y_mo6_52 + y_mo6_32 + bg
+
+    trapz = get_trapz_func()
+    area_total = trapz(y_mo6_52 + y_mo6_32, x)
+
+    peaks_plot = [
+        (y_mo6_52 + bg, '#0284c7', '#38bdf8'), (y_mo6_32 + bg, '#0284c7', '#93c5fd')
+    ]
+    labels_info = [
+        (mo6_pos, np.max(y_mo6_52 + bg), f'{mo6_pos:.2f} $\\mathrm{{(Mo^{{6+}})}}$', '#0284c7'),
+        (mo6_pos + split, np.max(y_mo6_32 + bg), f'{mo6_pos+split:.2f}', '#0284c7')
+    ]
+    report = (
+        f"===== Mo 3d 拟合结果 (Mo⁶⁺ 单相标准物理约束) =====\n\n"
+        f"• Mo⁶⁺ 3d5/2: {mo6_pos:.2f} eV (FWHM: {fwhm_mo6:.2f} eV)\n"
+        f"• Mo⁶⁺ 3d3/2: {mo6_pos+split:.2f} eV (锁定 0.667× 面积比, 等宽)\n"
+        f"• 自旋轨道裂分能 (Split): {split:.2f} eV\n"
+        f"• 总吸收峰面积: {area_total:.1f}\n"
+    )
+    export_headers = ["Binding_Energy_eV", "Raw_Intensity", "Shirley_Background", "Total_Fit", "Mo6+_3d5_2", "Mo6+_3d3_2"]
+    export_columns = [x, y_raw, bg, y_total, y_mo6_52 + bg, y_mo6_32 + bg]
+    return y_total, peaks_plot, labels_info, report, export_headers, export_columns
+
+def mo3d_dual_model(x, mo5_pos, mo5_h, mo6_pos, mo6_h, split, fwhm_mo5, fwhm_mo6):
+    y_mo5_52 = pseudo_voigt(x, mo5_pos, mo5_h, fwhm_mo5)
+    y_mo5_32 = pseudo_voigt(x, mo5_pos + split, mo5_h * 0.6667, fwhm_mo5)
+    y_mo6_52 = pseudo_voigt(x, mo6_pos, mo6_h, fwhm_mo6)
+    y_mo6_32 = pseudo_voigt(x, mo6_pos + split, mo6_h * 0.6667, fwhm_mo6)
+    return y_mo5_52 + y_mo5_32 + y_mo6_52 + y_mo6_32
+
+def mo3d_dual_postprocess(x, y_raw, bg, popt):
+    mo5_pos, mo5_h, mo6_pos, mo6_h, split, fwhm_mo5, fwhm_mo6 = popt
+    y_mo5_52 = pseudo_voigt(x, mo5_pos, mo5_h, fwhm_mo5)
+    y_mo5_32 = pseudo_voigt(x, mo5_pos + split, mo5_h * 0.6667, fwhm_mo5)
+    y_mo6_52 = pseudo_voigt(x, mo6_pos, mo6_h, fwhm_mo6)
+    y_mo6_32 = pseudo_voigt(x, mo6_pos + split, mo6_h * 0.6667, fwhm_mo6)
+    y_total = y_mo5_52 + y_mo5_32 + y_mo6_52 + y_mo6_32 + bg
+
+    trapz = get_trapz_func()
+    area_mo5 = trapz(y_mo5_52, x)
+    area_mo6 = trapz(y_mo6_52, x)
+    pct_mo5 = (area_mo5 / (area_mo5 + area_mo6)) * 100.0
+    pct_mo6 = 100.0 - pct_mo5
+
+    peaks_plot = [
+        (y_mo5_52 + bg, '#ea580c', '#fb923c'), (y_mo5_32 + bg, '#ea580c', '#fdba74'),
+        (y_mo6_52 + bg, '#0284c7', '#38bdf8'), (y_mo6_32 + bg, '#0284c7', '#93c5fd')
+    ]
+    labels_info = [
+        (mo5_pos, np.max(y_mo5_52 + bg), f'{mo5_pos:.2f} $\\mathrm{{(Mo^{{5+}})}}$', '#ea580c'),
+        (mo6_pos, np.max(y_mo6_52 + bg), f'{mo6_pos:.2f} $\\mathrm{{(Mo^{{6+}})}}$', '#0284c7')
+    ]
+    report = (
+        f"===== Mo 3d 拟合结果 (Mo⁵⁺/Mo⁶⁺ 双相标准物理约束) =====\n\n"
+        f"• Mo⁵⁺ 3d5/2: {mo5_pos:.2f} eV (FWHM: {fwhm_mo5:.2f} eV)\n"
+        f"• Mo⁵⁺ 3d3/2: {mo5_pos+split:.2f} eV (锁定 0.667× 面积比)\n"
+        f"• Mo⁶⁺ 3d5/2: {mo6_pos:.2f} eV (FWHM: {fwhm_mo6:.2f} eV)\n"
+        f"• Mo⁶⁺ 3d3/2: {mo6_pos+split:.2f} eV (锁定 0.667× 面积比)\n"
+        f"• 自旋轨道裂分能 (Split): {split:.2f} eV\n\n"
+        f"==== 价态相对占比 ====\n"
+        f"• Mo⁵⁺ 相对占比: {pct_mo5:.1f} %\n"
+        f"• Mo⁶⁺ 相对占比: {pct_mo6:.1f} %\n"
+    )
+    export_headers = [
+        "Binding_Energy_eV", "Raw_Intensity", "Shirley_Background", "Total_Fit",
+        "Mo5+_3d5_2", "Mo5+_3d3_2", "Mo6+_3d5_2", "Mo6+_3d3_2"
+    ]
+    export_columns = [x, y_raw, bg, y_total, y_mo5_52 + bg, y_mo5_32 + bg, y_mo6_52 + bg, y_mo6_32 + bg]
+    return y_total, peaks_plot, labels_info, report, export_headers, export_columns
+
+def mo3d_triple_model(x, mo4_pos, mo4_h, mo5_pos, mo5_h, mo6_pos, mo6_h, split, fwhm_mo4, fwhm_mo5, fwhm_mo6):
+    y_mo4_52 = pseudo_voigt(x, mo4_pos, mo4_h, fwhm_mo4)
+    y_mo4_32 = pseudo_voigt(x, mo4_pos + split, mo4_h * 0.6667, fwhm_mo4)
+    y_mo5_52 = pseudo_voigt(x, mo5_pos, mo5_h, fwhm_mo5)
+    y_mo5_32 = pseudo_voigt(x, mo5_pos + split, mo5_h * 0.6667, fwhm_mo5)
+    y_mo6_52 = pseudo_voigt(x, mo6_pos, mo6_h, fwhm_mo6)
+    y_mo6_32 = pseudo_voigt(x, mo6_pos + split, mo6_h * 0.6667, fwhm_mo6)
+    return y_mo4_52 + y_mo4_32 + y_mo5_52 + y_mo5_32 + y_mo6_52 + y_mo6_32
+
+def mo3d_triple_postprocess(x, y_raw, bg, popt):
+    mo4_pos, mo4_h, mo5_pos, mo5_h, mo6_pos, mo6_h, split, fwhm_mo4, fwhm_mo5, fwhm_mo6 = popt
+    y_mo4_52 = pseudo_voigt(x, mo4_pos, mo4_h, fwhm_mo4)
+    y_mo4_32 = pseudo_voigt(x, mo4_pos + split, mo4_h * 0.6667, fwhm_mo4)
+    y_mo5_52 = pseudo_voigt(x, mo5_pos, mo5_h, fwhm_mo5)
+    y_mo5_32 = pseudo_voigt(x, mo5_pos + split, mo5_h * 0.6667, fwhm_mo5)
+    y_mo6_52 = pseudo_voigt(x, mo6_pos, mo6_h, fwhm_mo6)
+    y_mo6_32 = pseudo_voigt(x, mo6_pos + split, mo6_h * 0.6667, fwhm_mo6)
+    y_total = y_mo4_52 + y_mo4_32 + y_mo5_52 + y_mo5_32 + y_mo6_52 + y_mo6_32 + bg
+
+    trapz = get_trapz_func()
+    area_mo4 = trapz(y_mo4_52, x)
+    area_mo5 = trapz(y_mo5_52, x)
+    area_mo6 = trapz(y_mo6_52, x)
+    tot = area_mo4 + area_mo5 + area_mo6
+    pct_mo4 = (area_mo4 / tot) * 100.0
+    pct_mo5 = (area_mo5 / tot) * 100.0
+    pct_mo6 = 100.0 - pct_mo4 - pct_mo5
+
+    peaks_plot = [
+        (y_mo4_52 + bg, '#059669', '#34d399'), (y_mo4_32 + bg, '#059669', '#6ee7b7'),
+        (y_mo5_52 + bg, '#ea580c', '#fb923c'), (y_mo5_32 + bg, '#ea580c', '#fdba74'),
+        (y_mo6_52 + bg, '#0284c7', '#38bdf8'), (y_mo6_32 + bg, '#0284c7', '#93c5fd')
+    ]
+    labels_info = [
+        (mo4_pos, np.max(y_mo4_52 + bg), f'{mo4_pos:.2f} $\\mathrm{{(Mo^{{4+}})}}$', '#059669'),
+        (mo5_pos, np.max(y_mo5_52 + bg), f'{mo5_pos:.2f} $\\mathrm{{(Mo^{{5+}})}}$', '#ea580c'),
+        (mo6_pos, np.max(y_mo6_52 + bg), f'{mo6_pos:.2f} $\\mathrm{{(Mo^{{6+}})}}$', '#0284c7')
+    ]
+    report = (
+        f"===== Mo 3d 拟合结果 (Mo⁴⁺/Mo⁵⁺/Mo⁶⁺ 物理约束版) =====\n\n"
+        f"• Mo⁴⁺ 3d5/2: {mo4_pos:.2f} eV (FWHM: {fwhm_mo4:.2f} eV)\n"
+        f"• Mo⁵⁺ 3d5/2: {mo5_pos:.2f} eV (FWHM: {fwhm_mo5:.2f} eV)\n"
+        f"• Mo⁶⁺ 3d5/2: {mo6_pos:.2f} eV (FWHM: {fwhm_mo6:.2f} eV)\n"
+        f"• 自旋轨道裂分能 (Split): {split:.2f} eV\n\n"
+        f"==== 价态相对占比 ====\n"
+        f"• Mo⁴⁺ 相对占比: {pct_mo4:.1f} %\n"
+        f"• Mo⁵⁺ 相对占比: {pct_mo5:.1f} %\n"
+        f"• Mo⁶⁺ 相对占比: {pct_mo6:.1f} %\n"
+    )
+    export_headers = [
+        "Binding_Energy_eV", "Raw_Intensity", "Shirley_Background", "Total_Fit",
+        "Mo4+_3d5_2", "Mo4+_3d3_2", "Mo5+_3d5_2", "Mo5+_3d3_2", "Mo6+_3d5_2", "Mo6+_3d3_2"
+    ]
+    export_columns = [
+        x, y_raw, bg, y_total, 
+        y_mo4_52 + bg, y_mo4_32 + bg, y_mo5_52 + bg, y_mo5_32 + bg, y_mo6_52 + bg, y_mo6_32 + bg
+    ]
+    return y_total, peaks_plot, labels_info, report, export_headers, export_columns
+
 
 # ==============================================================================
-# 4. 全局元素规范数据库注册表 (ELEMENT_DATABASE)
+# 6. 全局元素规范数据库注册表 (ELEMENT_DATABASE)
 # ==============================================================================
 ELEMENT_DATABASE = {
-    "Fe 2p (Fe²⁺ / Fe³⁺ / Satellites)": {
+    # ------------------ Fe 2p 推荐 8 峰工程模型 ------------------
+    "Fe 2p (推荐 8 峰工程模型: 解决 713 eV 多重态下凹)": {
         "range_default": (706.0, 736.0),
-        "model_func": fe2p_model,
-        "postprocess_func": fe2p_postprocess,
+        "model_func": fe2p_8peak_model,
+        "postprocess_func": fe2p_8peak_postprocess,
+        "ui_groups": [
+            {
+                "title": "3. Fe 2p 峰位预设 (eV)",
+                "params": [
+                    {"id": "fe2_pos", "label": "Fe²⁺ 2p3/2 初值:", "val": 709.3, "min": 708.5, "max": 710.5, "step": 0.1},
+                    {"id": "fe3_pos", "label": "Fe³⁺ 2p3/2 初值:", "val": 711.2, "min": 710.8, "max": 712.5, "step": 0.1},
+                    {"id": "fe3_mult_shift", "label": "713 eV 伴峰位移:", "val": 1.90, "min": 1.5, "max": 2.4, "step": 0.05},
+                    {"id": "fe3_mult_ratio", "label": "713 eV 伴峰高度比:", "val": 0.30, "min": 0.10, "max": 0.60, "step": 0.02},
+                    {"id": "sat1_pos", "label": "Sat1 卫星峰初值:", "val": 715.8, "min": 714.8, "max": 718.0, "step": 0.1},
+                    {"id": "split", "label": "裂分能 (Split):", "val": 13.62, "min": 13.0, "max": 14.5, "step": 0.05},
+                ]
+            },
+            {
+                "title": "4. Fe 2p 半峰宽 (FWHM) 约束",
+                "params": [
+                    {"id": "fwhm_fe2", "label": "Fe²⁺ FWHM:", "val": 1.90, "min": 1.0, "max": 3.5, "step": 0.05},
+                    {"id": "fwhm_fe3", "label": "Fe³⁺ FWHM:", "val": 2.40, "min": 1.0, "max": 3.5, "step": 0.05},
+                    {"id": "fwhm_sat1", "label": "Sat1 FWHM:", "val": 4.20, "min": 2.5, "max": 8.0, "step": 0.1},
+                    {"id": "fwhm_sat2", "label": "Sat2 FWHM:", "val": 5.00, "min": 2.5, "max": 9.0, "step": 0.1},
+                ]
+            }
+        ],
+        "fit_bounds": lambda max_y, p_dict: (
+            [p_dict["fe2_pos"], max_y * 0.40, p_dict["fe3_pos"], max_y * 0.50, p_dict["fe3_mult_shift"], p_dict["fe3_mult_ratio"],
+             p_dict["sat1_pos"], max_y * 0.18, p_dict["split"], p_dict["fwhm_fe2"], p_dict["fwhm_fe3"], p_dict["fwhm_sat1"], p_dict["fwhm_sat2"], 0.65, 1.25, 0.70],
+            [708.8, 0.0, 710.6, 0.0, 1.60, 0.10, 714.8, 0.0, 13.30, 1.3, 1.6, 2.5, 3.0, 0.45, 1.05, 0.30],
+            [709.6, max_y * 1.5, 711.8, max_y * 1.5, 2.30, 0.55, 718.0, max_y * 0.6, 13.90, 2.4, 2.8, 6.5, 7.5, 0.95, 1.50, 1.20]
+        )
+    },
+
+    # ------------------ Fe 2p 常规 6 峰模型 ------------------
+    "Fe 2p (常规 6 峰模型: Fe²⁺ / Fe³⁺ / Satellites)": {
+        "range_default": (706.0, 736.0),
+        "model_func": fe2p_6peak_model,
+        "postprocess_func": fe2p_6peak_postprocess,
         "ui_groups": [
             {
                 "title": "3. Fe 2p 峰位预设 (eV)",
@@ -366,6 +620,7 @@ ELEMENT_DATABASE = {
         )
     },
 
+    # ------------------ P 2p 系列 ------------------
     "P 2p (单一物种: PO₄³⁻ 单相 2 峰)": {
         "range_default": (128.0, 138.0),
         "model_func": p2p_single_model,
@@ -420,6 +675,7 @@ ELEMENT_DATABASE = {
         )
     },
 
+    # ------------------ V 2p & O 1s 联合解叠系列 ------------------
     "V 2p & O 1s (V³⁺ + 卫星峰 + 晶格氧/表面氧)": {
         "range_default": (511.0, 535.0),
         "model_func": v2p_o1s_single_sat_model,
@@ -489,6 +745,92 @@ ELEMENT_DATABASE = {
              p_dict["split"], p_dict["fwhm_v3"], p_dict["fwhm_v4"], p_dict["fwhm_sat"], p_dict["fwhm_olatt"], p_dict["fwhm_osurf"], p_dict["fwhm_fac"]],
             [515.2, 0.0, 516.4, 0.0, 519.8, 0.0, 529.5, 0.0, 531.5, 0.0, 7.30, 0.8, 0.8, 1.2, 0.8, 0.8, 1.05],
             [516.8, max_y * 0.6, 518.2, max_y * 0.5, 522.6, max_y * 0.3, 531.5, max_y * 1.5, 534.0, max_y * 0.8, 7.50, 2.2, 2.2, 5.5, 2.2, 2.8, 1.35]
+        )
+    },
+
+    # ------------------ Mo 3d 系列 ------------------
+    "Mo 3d (单一价态: Mo⁶⁺ 单相 2 峰)": {
+        "range_default": (226.0, 240.0),
+        "model_func": mo3d_single_model,
+        "postprocess_func": mo3d_single_postprocess,
+        "ui_groups": [
+            {
+                "title": "3. Mo 3d 单相峰位预设 (eV)",
+                "params": [
+                    {"id": "mo6_pos", "label": "Mo⁶⁺ 3d5/2 初值:", "val": 232.80, "min": 231.5, "max": 234.0, "step": 0.05},
+                    {"id": "split", "label": "裂分能 (Split):", "val": 3.14, "min": 3.10, "max": 3.20, "step": 0.01},
+                ]
+            },
+            {
+                "title": "4. Mo 3d 半峰宽 (FWHM) 约束",
+                "params": [
+                    {"id": "fwhm_mo6", "label": "Mo⁶⁺ FWHM (eV):", "val": 1.35, "min": 0.7, "max": 2.5, "step": 0.05},
+                ]
+            }
+        ],
+        "fit_bounds": lambda max_y, p_dict: (
+            [p_dict["mo6_pos"], max_y * 0.90, p_dict["split"], p_dict["fwhm_mo6"]],
+            [231.5, 0.0, 3.10, 0.70],
+            [234.0, max_y * 1.5, 3.20, 2.50]
+        )
+    },
+
+    "Mo 3d (混合价态: Mo⁵⁺ / Mo⁶⁺ 双相 4 峰)": {
+        "range_default": (226.0, 240.0),
+        "model_func": mo3d_dual_model,
+        "postprocess_func": mo3d_dual_postprocess,
+        "ui_groups": [
+            {
+                "title": "3. Mo 3d 混合双相峰位预设 (eV)",
+                "params": [
+                    {"id": "mo5_pos", "label": "Mo⁵⁺ 3d5/2 初值:", "val": 231.50, "min": 230.2, "max": 232.4, "step": 0.05},
+                    {"id": "mo6_pos", "label": "Mo⁶⁺ 3d5/2 初值:", "val": 232.85, "min": 232.2, "max": 233.8, "step": 0.05},
+                    {"id": "split", "label": "裂分能 (Split):", "val": 3.14, "min": 3.10, "max": 3.20, "step": 0.01},
+                ]
+            },
+            {
+                "title": "4. Mo 3d 半峰宽 (FWHM) 约束",
+                "params": [
+                    {"id": "fwhm_mo5", "label": "Mo⁵⁺ FWHM (eV):", "val": 1.30, "min": 0.7, "max": 2.5, "step": 0.05},
+                    {"id": "fwhm_mo6", "label": "Mo⁶⁺ FWHM (eV):", "val": 1.35, "min": 0.7, "max": 2.5, "step": 0.05},
+                ]
+            }
+        ],
+        "fit_bounds": lambda max_y, p_dict: (
+            [p_dict["mo5_pos"], max_y * 0.40, p_dict["mo6_pos"], max_y * 0.60, p_dict["split"], p_dict["fwhm_mo5"], p_dict["fwhm_mo6"]],
+            [230.2, 0.0, 232.2, 0.0, 3.10, 0.70, 0.70],
+            [232.4, max_y * 1.5, 233.8, max_y * 1.5, 3.20, 2.50, 2.50]
+        )
+    },
+
+    "Mo 3d (全价态体系: Mo⁴⁺ / Mo⁵⁺ / Mo⁶⁺ 6 峰)": {
+        "range_default": (225.0, 240.0),
+        "model_func": mo3d_triple_model,
+        "postprocess_func": mo3d_triple_postprocess,
+        "ui_groups": [
+            {
+                "title": "3. Mo 3d 全价态峰位预设 (eV)",
+                "params": [
+                    {"id": "mo4_pos", "label": "Mo⁴⁺ 3d5/2 初值:", "val": 229.30, "min": 228.5, "max": 230.5, "step": 0.05},
+                    {"id": "mo5_pos", "label": "Mo⁵⁺ 3d5/2 初值:", "val": 231.50, "min": 230.6, "max": 232.4, "step": 0.05},
+                    {"id": "mo6_pos", "label": "Mo⁶⁺ 3d5/2 初值:", "val": 232.85, "min": 232.4, "max": 234.0, "step": 0.05},
+                    {"id": "split", "label": "裂分能 (Split):", "val": 3.14, "min": 3.10, "max": 3.20, "step": 0.01},
+                ]
+            },
+            {
+                "title": "4. Mo 3d 半峰宽 (FWHM) 约束",
+                "params": [
+                    {"id": "fwhm_mo4", "label": "Mo⁴⁺ FWHM (eV):", "val": 1.25, "min": 0.7, "max": 2.5, "step": 0.05},
+                    {"id": "fwhm_mo5", "label": "Mo⁵⁺ FWHM (eV):", "val": 1.30, "min": 0.7, "max": 2.5, "step": 0.05},
+                    {"id": "fwhm_mo6", "label": "Mo⁶⁺ FWHM (eV):", "val": 1.35, "min": 0.7, "max": 2.5, "step": 0.05},
+                ]
+            }
+        ],
+        "fit_bounds": lambda max_y, p_dict: (
+            [p_dict["mo4_pos"], max_y * 0.20, p_dict["mo5_pos"], max_y * 0.35, p_dict["mo6_pos"], max_y * 0.55, 
+             p_dict["split"], p_dict["fwhm_mo4"], p_dict["fwhm_mo5"], p_dict["fwhm_mo6"]],
+            [228.5, 0.0, 230.6, 0.0, 232.4, 0.0, 3.10, 0.70, 0.70, 0.70],
+            [230.5, max_y * 1.5, 232.4, max_y * 1.5, 234.0, max_y * 1.5, 3.20, 2.50, 2.50, 2.50]
         )
     }
 }

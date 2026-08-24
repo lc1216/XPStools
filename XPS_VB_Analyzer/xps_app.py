@@ -2,8 +2,6 @@
 xps_app.py - XPS 自动分峰主程序 (通用解耦架构)
 """
 import sys
-import io
-import os
 import numpy as np
 from scipy.optimize import curve_fit
 from PyQt6.QtWidgets import (
@@ -14,6 +12,7 @@ from PyQt6.QtWidgets import (
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 
+# 从独立包中导入配置与算法
 from xps_database import ELEMENT_DATABASE, compute_iterative_shirley_bg
 
 plt.rcParams['font.sans-serif'] = ['Arial', 'DejaVu Sans', 'SimHei']
@@ -24,7 +23,7 @@ plt.rcParams['mathtext.fontset'] = 'stix'
 class XPSFitterApp(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("XPS 自动分峰系统 (V 2p & O 1s 联合解耦物理版)")
+        self.setWindowTitle("XPS 多元素自动分峰系统 (完全解耦模块化架构)")
         self.resize(1360, 920)
 
         self.raw_x = None
