@@ -1,13 +1,12 @@
 """
-xps_database/elements/__init__.py - 自动化聚合所有元素模块配置
+xps_database/elements/__init__.py - 自动聚合所有单元素模块
 """
-from .fe import CONFIG as FE_CONFIG
-from .p import CONFIG as P_CONFIG
-from .v import CONFIG as V_CONFIG
-from .mo import CONFIG as MO_CONFIG
+from . import v, o, fe, p, mo
 
-ELEMENT_DATABASE = {}
-ELEMENT_DATABASE.update(FE_CONFIG)
-ELEMENT_DATABASE.update(P_CONFIG)
-ELEMENT_DATABASE.update(V_CONFIG)
-ELEMENT_DATABASE.update(MO_CONFIG)
+ALL_ELEMENT_MODULES = {
+    "V": v,
+    "O": o,
+    "Fe": fe,
+    "P": p,
+    "Mo": mo,
+}

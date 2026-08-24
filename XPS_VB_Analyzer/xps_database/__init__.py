@@ -1,12 +1,20 @@
 """
-xps_database/__init__.py - XPS Database Package Top-Level Exports
+xps_database/__init__.py - 顶层统一接口导出
 """
-from .common import pseudo_voigt, compute_iterative_shirley_bg, get_trapz_func
-from .elements import ELEMENT_DATABASE
+from .common import (
+    pseudo_voigt, 
+    compute_iterative_shirley_bg, 
+    compute_custom_anchored_shirley_bg, 
+    get_trapz_func
+)
+from .quantification import calculate_valence_ratios
+from .elements import ALL_ELEMENT_MODULES
 
 __all__ = [
     "pseudo_voigt",
     "compute_iterative_shirley_bg",
+    "compute_custom_anchored_shirley_bg",
     "get_trapz_func",
-    "ELEMENT_DATABASE"
+    "calculate_valence_ratios",
+    "ALL_ELEMENT_MODULES"
 ]
