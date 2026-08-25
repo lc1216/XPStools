@@ -1,8 +1,9 @@
 """
-xps_app.py - XPS 多元素自动分峰分析系统 (严格自旋-轨道简并度面积守恒版)
-工作流：1.导入数据 -> 2.周期表选组分 -> 3.区间与背景 -> 4.参数精调 -> 5.拟合导出
+xps_app.py - XPS 多元素自动分峰分析系统 (动态多通道数据自适应·周期表多选版)
+工作流：1.导入数据(自动识别通道数) -> 2.周期表选组分 -> 3.区间与背景 -> 4.参数精调 -> 5.拟合导出
 """
 import sys
+import io
 import numpy as np
 from scipy.optimize import curve_fit
 from PyQt6.QtWidgets import (
@@ -23,20 +24,17 @@ from xps_database import (
     compute_custom_anchored_shirley_bg, get_trapz_func, calculate_valence_ratios
 )
 
-# 中文字体设置
+# 字体设置
 plt.rcParams['font.sans-serif'] = ['Microsoft YaHei', 'SimHei', 'PingFang SC', 'Source Han Sans CN', 'DejaVu Sans', 'Arial']
 plt.rcParams['axes.unicode_minus'] = False
 plt.rcParams['mathtext.fontset'] = 'stix'
 
 
 # ==============================================================================
-# 0. 原子级分峰计算求值器 (严格物理简并度面积守恒)
+# 0. 原子级分峰计算求值器
 # ==============================================================================
 def evaluate_atomic_component(spec_type, x, p, spec_info):
-    """
-    通用单组件物理求值器:
-    严格遵循量子力学简并度面积比 (p轨道 1:2, d轨道 2:3)
-    """
+    """通用单组件物理求值器 (严格自旋-轨道简并度面积守恒)"""
     col_edge, col_fill = spec_info.get("color", ('#0284c7', '#38bdf8'))
 
     if spec_type == "singlet":
@@ -46,7 +44,6 @@ def evaluate_atomic_component(spec_type, x, p, spec_info):
 
     elif spec_type == "doublet_p":
         pos, h, fwhm, split, ffac = p[0], p[1], p[2], p[3], p[4]
-        # 面积严格守恒: Area(2p1/2) = 0.5 * Area(2p3/2) => h2 = h1 * (0.5 / ffac)
         h2 = h * (0.50 / max(ffac, 1e-4))
         y1 = pseudo_voigt(x, pos, h, fwhm)
         y2 = pseudo_voigt(x, pos + split, h2, fwhm * ffac)
@@ -58,7 +55,7 @@ def evaluate_atomic_component(spec_type, x, p, spec_info):
     elif spec_type == "doublet_p_fe":
         pos, h, fwhm, split = p[0], p[1], p[2], p[3]
         ffac = 1.25
-        h2 = h * (0.50 / ffac)  # 严格 0.40 倍高度
+        h2 = h * (0.50 / ffac)
         y1 = pseudo_voigt(x, pos, h, fwhm)
         y2 = pseudo_voigt(x, pos + split, h2, fwhm * ffac)
         return y1 + y2, [
@@ -100,7 +97,7 @@ def evaluate_atomic_component(spec_type, x, p, spec_info):
     elif spec_type == "satellite_p_fe":
         pos, h, fwhm, split = p[0], p[1], p[2], p[3]
         ffac = 1.25
-        h2 = h * (0.45 / ffac)  # 卫星峰 2p1/2 高度适度约束
+        h2 = h * (0.45 / ffac)
         y1 = pseudo_voigt(x, pos, h, fwhm)
         y2 = pseudo_voigt(x, pos + split, h2, fwhm * ffac)
         return y1 + y2, [
@@ -307,12 +304,12 @@ class PeriodicTableDialog(QDialog):
 
 
 # ==============================================================================
-# 3. XPS 应用程序主界面
+# 3. XPS 应用程序主界面 (全自动动态多通道解析)
 # ==============================================================================
 class XPSFitterApp(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("XPS 多元素自动分峰分析系统 (面积守恒物理版)")
+        self.setWindowTitle("XPS 多元素自动分峰分析系统 (动态多通道自适应版)")
         self.resize(1400, 920)
 
         self.raw_x = None
@@ -340,7 +337,7 @@ class XPSFitterApp(QMainWindow):
         # ====================== 左侧控制面板 ======================
         left_panel = QVBoxLayout()
 
-        # 第 1 步：数据加载与通道选择 (优先)
+        # 第 1 步：数据加载与动态通道选择
         file_group = QGroupBox("1. 数据加载与通道选择")
         file_layout = QVBoxLayout()
         btn_layout = QHBoxLayout()
@@ -352,8 +349,9 @@ class XPSFitterApp(QMainWindow):
         btn_layout.addWidget(self.btn_paste)
         file_layout.addLayout(btn_layout)
 
+        # 动态根据导入文件列数填充的下拉选框
         self.combo_dataset = QComboBox()
-        self.combo_dataset.addItems(["数据集 A (列1, 列2)", "数据集 B (列3, 列4)"])
+        self.combo_dataset.addItem("等待加载数据...")
         self.combo_dataset.currentIndexChanged.connect(self.switch_dataset)
         file_layout.addWidget(self.combo_dataset)
         file_group.setLayout(file_layout)
@@ -490,6 +488,94 @@ class XPSFitterApp(QMainWindow):
         self.rebuild_active_system()
 
     # ==========================================================================
+    # 数据加载与动态通道生成机制
+    # ==========================================================================
+    def process_data_matrix(self, matrix):
+        """解析任意维度矩阵并动态生成通道列表"""
+        if matrix.ndim == 1:
+            matrix = matrix.reshape(-1, 1)
+
+        n_cols = matrix.shape[1]
+        n_datasets = n_cols // 2
+
+        if n_datasets < 1:
+            QMessageBox.critical(self, "数据错误", "导入的数据矩阵列数少于2列，无法构成有效 [BE, Intensity] 谱图数据！")
+            return
+
+        self.raw_matrix = matrix
+
+        # 动态重构下拉框选项
+        self.combo_dataset.blockSignals(True)
+        self.combo_dataset.clear()
+        
+        for i in range(n_datasets):
+            col_x_idx = i * 2 + 1
+            col_y_idx = i * 2 + 2
+            letter = chr(65 + i) if i < 26 else f"{i+1}"
+            self.combo_dataset.addItem(f"数据集 {letter} (列{col_x_idx}, 列{col_y_idx})")
+
+        self.combo_dataset.setCurrentIndex(0)
+        self.combo_dataset.blockSignals(False)
+
+        # 自动切换到第 1 组通道
+        self.switch_dataset()
+
+    def load_file(self):
+        file_path, _ = QFileDialog.getOpenFileName(self, "选择数据文件", "", "Text Files (*.txt *.dat *.csv);;All Files (*)")
+        if file_path:
+            try:
+                # 兼容任意空白符及逗号分隔
+                try:
+                    data = np.loadtxt(file_path)
+                except Exception:
+                    data = np.genfromtxt(file_path, delimiter=None)
+                self.process_data_matrix(data)
+            except Exception as e:
+                QMessageBox.critical(self, "读取错误", f"文件解析失败: {str(e)}")
+
+    def load_from_clipboard(self):
+        clipboard = QApplication.clipboard().text().strip()
+        if clipboard:
+            try:
+                try:
+                    data = np.loadtxt(io.StringIO(clipboard))
+                except Exception:
+                    data = np.genfromtxt(io.StringIO(clipboard), delimiter=None)
+                self.process_data_matrix(data)
+            except Exception as e:
+                QMessageBox.critical(self, "解析错误", f"剪贴板格式不正确: {str(e)}")
+
+    def switch_dataset(self):
+        """切换当前分析通道，自动剔除空值并排序"""
+        if self.raw_matrix is None: return
+        idx = self.combo_dataset.currentIndex()
+        if idx < 0: return
+
+        col_x = idx * 2
+        col_y = idx * 2 + 1
+
+        if col_y >= self.raw_matrix.shape[1]: return
+
+        x_raw = self.raw_matrix[:, col_x]
+        y_raw = self.raw_matrix[:, col_y]
+
+        # 自动过滤 NaN 及无效数据
+        valid_mask = (~np.isnan(x_raw)) & (~np.isnan(y_raw))
+        if not np.any(valid_mask):
+            return
+
+        x = x_raw[valid_mask]
+        y = y_raw[valid_mask]
+
+        # 按结合能降序排列
+        sort_idx = np.argsort(x)[::-1]
+        self.raw_x, self.raw_y = x[sort_idx], y[sort_idx]
+
+        # 重置清空手动锚点
+        self.custom_bg_anchors.clear()
+        self.update_region()
+
+    # ==========================================================================
     # 手动多点背景交互控制函数
     # ==========================================================================
     def on_custom_bg_toggled(self, checked):
@@ -614,41 +700,6 @@ class XPSFitterApp(QMainWindow):
 
         self.update_region()
 
-    def process_data_matrix(self, matrix):
-        self.raw_matrix = matrix
-        self.switch_dataset()
-
-    def load_file(self):
-        file_path, _ = QFileDialog.getOpenFileName(self, "选择数据文件", "", "Text Files (*.txt *.dat *.csv);;All Files (*)")
-        if file_path:
-            try:
-                data = np.loadtxt(file_path)
-                self.process_data_matrix(data)
-            except Exception as e:
-                QMessageBox.critical(self, "读取错误", f"文件解析失败: {str(e)}")
-
-    def load_from_clipboard(self):
-        clipboard = QApplication.clipboard().text().strip()
-        if clipboard:
-            try:
-                data = np.loadtxt(io.StringIO(clipboard))
-                self.process_data_matrix(data)
-            except Exception as e:
-                QMessageBox.critical(self, "解析错误", f"剪贴板格式不正确: {str(e)}")
-
-    def switch_dataset(self):
-        if self.raw_matrix is None: return
-        mode = self.combo_dataset.currentIndex()
-        if mode == 0:
-            x, y = self.raw_matrix[:, 0], self.raw_matrix[:, 1]
-        else:
-            if self.raw_matrix.shape[1] < 4: return
-            x, y = self.raw_matrix[:, 2], self.raw_matrix[:, 3]
-
-        sort_idx = np.argsort(x)[::-1]
-        self.raw_x, self.raw_y = x[sort_idx], y[sort_idx]
-        self.update_region()
-
     def update_region(self):
         if self.raw_x is None: return
         min_be, max_be = self.spin_range_min.value(), self.spin_range_max.value()
@@ -701,7 +752,6 @@ class XPSFitterApp(QMainWindow):
         bounds_lower = []
         bounds_upper = []
 
-        # 遍历所有当前勾选的组件，动态装配参数
         for sym, keys in self.active_selection.items():
             mod = ALL_ELEMENT_MODULES[sym]
             for key in keys:
@@ -771,7 +821,6 @@ class XPSFitterApp(QMainWindow):
             peaks_plot = []
             legend_custom_handles = []
             
-            # 基础线型图例
             legend_custom_handles.append(Line2D([0], [0], color='#94a3b8', lw=1.2, label='Raw Data'))
             legend_custom_handles.append(Line2D([0], [0], color='#eab308', lw=1.5, label='Shirley BG'))
             legend_custom_handles.append(Line2D([0], [0], color='#0f766e', lw=2.0, label='Total Fit'))
@@ -805,7 +854,6 @@ class XPSFitterApp(QMainWindow):
                     export_headers.append(f"{sym}_{item['key']}{suffix}")
                     export_columns.append(sub_y + self.fit_bg)
 
-                # 添加色块图例 Handle
                 c_edge, c_fill = spec.get("color", ('#0284c7', '#38bdf8'))
                 patch_handle = mpatches.Patch(facecolor=c_fill, edgecolor=c_edge, alpha=0.6, label=spec["name"])
                 legend_custom_handles.append(patch_handle)
@@ -818,7 +866,6 @@ class XPSFitterApp(QMainWindow):
             y_total = y_total_net + self.fit_bg
             export_columns.insert(3, y_total)
 
-            # 调用独立模块计算价态相对含量占比
             _, quant_report = calculate_valence_ratios(evaluated_components, self.fit_x, trapz)
             report_sections.append(quant_report)
 
@@ -827,7 +874,6 @@ class XPSFitterApp(QMainWindow):
                 "columns": export_columns
             }
 
-            # ====================== 纯净绘图渲染 ======================
             self.ax.clear()
             self.ax.plot(self.fit_x, self.fit_y, color='#94a3b8', linewidth=1.2, zorder=1)
             self.ax.plot(self.fit_x, self.fit_bg, color='#eab308', linewidth=1.5, zorder=2)
@@ -837,7 +883,6 @@ class XPSFitterApp(QMainWindow):
                 self.ax.plot(self.fit_x, y_peak_abs, color=edge_c, linewidth=1.0, zorder=4)
                 self.ax.fill_between(self.fit_x, self.fit_bg, y_peak_abs, color=fill_c, alpha=0.5, zorder=3)
 
-            # 正常展示无乱码的图例色块
             self.ax.legend(handles=legend_custom_handles, loc='upper left', frameon=False, fontsize=9.5)
 
             self.ax.set_xlabel('Binding Energy (eV)', fontsize=12, fontweight='bold')
