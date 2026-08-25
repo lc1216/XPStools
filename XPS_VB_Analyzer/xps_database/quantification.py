@@ -15,6 +15,7 @@ def get_clean_valence_name(key, name):
     if "PO4" in key: return "PO4"
     if "P2O7" in key: return "P2O7"
     if "Cs" in key: return "Cs+"
+    if "Gd" in key: return "Gd3+"  # 提取 Gd 价态
     if "O_latt" in key: return "晶格氧 (O_latt)"
     if "O_def" in key: return "缺陷氧 (O_def/OOH)"
     if "O_ads" in key: return "吸附氧 (O_ads/H2O)"
