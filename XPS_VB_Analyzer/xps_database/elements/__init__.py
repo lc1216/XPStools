@@ -1,12 +1,18 @@
 """
-xps_database/elements/__init__.py - 自动聚合所有单元素模块
+xps_database/elements/__init__.py - 动态元素模块聚合注册表
 """
-from . import v, o, fe, p, mo
+from . import fe
+from . import v
+from . import mo
+from . import p
+from . import o
+from . import cs
 
 ALL_ELEMENT_MODULES = {
-    "V": v,
-    "O": o,
     "Fe": fe,
-    "P": p,
+    "V": v,
     "Mo": mo,
+    "P": p,
+    "O": o,
+    "Cs": cs,
 }

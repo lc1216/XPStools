@@ -1,12 +1,11 @@
 """
-xps_database/elements/o.py - O (氧) 专属物理规范与原子级组件 (4组分矩阵标准版)
+xps_database/elements/o.py - O (氧) 专属物理规范 (4 组分完整矩阵)
 """
 ELEMENT_SYMBOL = "O"
 ELEMENT_NAME = "Oxygen (氧)"
 DEFAULT_RANGE = (527.0, 540.0)
 
 SPECIES_DEFINITIONS = {
-    # 1. 晶格氧
     "O_latt": {
         "name": "晶格氧 O_latt (~530.0-531.5 eV)",
         "grid_pos": (0, 0),
@@ -19,8 +18,6 @@ SPECIES_DEFINITIONS = {
             {"id": "fwhm", "label": "O_latt FWHM (eV):", "val": 1.35, "min": 0.7, "max": 2.5, "step": 0.05},
         ]
     },
-
-    # 2. 缺陷氧 / 羟基氧
     "O_def": {
         "name": "缺陷氧/羟基氧 O_def/OOH (~531.8-533.2 eV)",
         "grid_pos": (0, 1),
@@ -33,8 +30,6 @@ SPECIES_DEFINITIONS = {
             {"id": "fwhm", "label": "O_def FWHM (eV):", "val": 1.45, "min": 0.7, "max": 2.8, "step": 0.05},
         ]
     },
-
-    # 3. 表面吸附水 / 有机吸附相
     "O_ads": {
         "name": "吸附氧/吸附水 O_ads/H2O (~533.2-534.8 eV)",
         "grid_pos": (0, 2),
@@ -47,13 +42,11 @@ SPECIES_DEFINITIONS = {
             {"id": "fwhm", "label": "O_ads FWHM (eV):", "val": 1.60, "min": 0.7, "max": 3.0, "step": 0.05},
         ]
     },
-
-    # 4. 等离子体激元能量损失峰 (Plasmon Loss Peak，最左侧 535.6 eV 专属组件)
     "O_loss": {
         "name": "能量损失峰/Plasmon (~535.2-537.5 eV)",
         "grid_pos": (0, 3),
         "type": "singlet",
-        "category": "O_sat",  # 设为 sat 分类，保证物理拟合的同时不干扰本征化学价态占比
+        "category": "O_sat",
         "color": ('#475569', '#cbd5e1'),
         "label_tex": r'{pos:.2f} (Loss)',
         "params": [

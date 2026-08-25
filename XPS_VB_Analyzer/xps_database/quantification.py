@@ -1,5 +1,5 @@
 """
-xps_database/quantification.py - XPS 元素价态相对含量与定量分析通用计算模块 (标准 ASCII 输出)
+xps_database/quantification.py - XPS 元素价态相对含量与定量分析通用计算模块
 """
 import numpy as np
 
@@ -14,15 +14,14 @@ def get_clean_valence_name(key, name):
     if "Mo6" in key: return "Mo6+"
     if "PO4" in key: return "PO4"
     if "P2O7" in key: return "P2O7"
+    if "Cs" in key: return "Cs+"
     if "O_latt" in key: return "晶格氧 (O_latt)"
     if "O_def" in key: return "缺陷氧 (O_def/OOH)"
     if "O_ads" in key: return "吸附氧 (O_ads/H2O)"
     return name.split("(")[0].strip()
 
 def calculate_valence_ratios(evaluated_components, x_data, trapz_func):
-    """
-    通用 XPS 元素价态相对含量占比计算核心函数
-    """
+    """通用 XPS 元素价态相对含量占比计算核心函数"""
     element_valence_areas = {}
 
     for item in evaluated_components:
