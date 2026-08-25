@@ -7,7 +7,10 @@ from . import mo
 from . import p
 from . import o
 from . import cs
-from . import gd  # 注册 Gd 模块
+from . import gd
+from . import indium
+from . import sb
+from . import c  # 导入 C 模块
 
 ALL_ELEMENT_MODULES = {
     "Fe": fe,
@@ -17,4 +20,7 @@ ALL_ELEMENT_MODULES = {
     "O": o,
     "Cs": cs,
     "Gd": gd,
+    "In": indium,
+    "Sb": sb,
+    "C": c,      # 注册 C 符号映射
 }

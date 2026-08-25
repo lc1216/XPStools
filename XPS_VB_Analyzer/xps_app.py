@@ -1,6 +1,12 @@
 """
-xps_app.py - XPS 多元素自动分峰分析系统 (主程序)
-周期表模块已解耦至 periodic_table_dialog.py
+xps_app.py - XPS 多元素自动分峰分析系统 (主程序·含电荷校正与C 1s快速定标版)
+核心特性：
+1. 内置电荷校正引擎 (Charge Referencing): 支持手动能量平移微调与一键 C 1s (284.80 eV) 快速定标
+2. 动态多通道数据自适应识别 (支持 2列、4列、6列、8列等多组谱图自动解析)
+3. 元素周期表解耦集成 (调用 periodic_table_dialog.py 实现 118 元素与多元素联合解耦)
+4. 三种非弹性背景模式：自适应特征双阶梯 Shirley / 标准自洽 Shirley / 手动多点锚定 Shirley
+5. 物理分支比守恒、两端平滑收敛算子与高对比度 SCI 顶刊配色
+6. 一键导出全矩阵拟合数据 (包含基线与所有分峰)
 """
 import sys
 import io
@@ -9,7 +15,7 @@ from scipy.optimize import curve_fit
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout,
     QPushButton, QFileDialog, QComboBox, QDoubleSpinBox, QSpinBox,
-    QGroupBox, QFormLayout, QTextEdit, QMessageBox,
+    QGroupBox, QFormLayout, QTextEdit, QMessageBox, QInputDialog,
     QScrollArea, QLabel, QSizePolicy
 )
 from PyQt6.QtCore import Qt
@@ -18,7 +24,7 @@ import matplotlib.patches as mpatches
 from matplotlib.lines import Line2D
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 
-# 导入底层算法与规范
+# 导入底层算法与各元素物理规范
 from xps_database import (
     ALL_ELEMENT_MODULES, pseudo_voigt, apply_boundary_taper,
     compute_iterative_shirley_bg, compute_custom_anchored_shirley_bg, 
@@ -35,7 +41,7 @@ plt.rcParams['mathtext.fontset'] = 'stix'
 
 
 # ==============================================================================
-# 0. 原子级分峰计算求值器 (固定严格参数步长，杜绝越界)
+# 0. 原子级分峰计算求值器 (严格固定参数步长，杜绝切片越界)
 # ==============================================================================
 def evaluate_atomic_component(spec_type, x, p, spec_info):
     """
@@ -136,7 +142,8 @@ class XPSFitterApp(QMainWindow):
         self.setWindowTitle("XPS 多元素自动分峰分析系统 (多模式 Shirley 背景·全功能版)")
         self.resize(1420, 930)
 
-        self.raw_x = None
+        self.raw_x_original = None  # 存储未经平移的原始结合能 X 数据
+        self.raw_x = None           # 电荷校正后的结合能 X 数据
         self.raw_y = None
         self.raw_matrix = None
         self.fit_x = None
@@ -161,8 +168,8 @@ class XPSFitterApp(QMainWindow):
         # ====================== 左侧控制面板 ======================
         left_panel = QVBoxLayout()
 
-        # 第 1 步：数据加载与动态通道选择
-        file_group = QGroupBox("1. 数据加载与通道选择")
+        # 第 1 步：数据加载、动态通道与电荷校正
+        file_group = QGroupBox("1. 数据加载与电荷校正")
         file_layout = QVBoxLayout()
         btn_layout = QHBoxLayout()
         self.btn_load = QPushButton("读取数据文件")
@@ -177,6 +184,28 @@ class XPSFitterApp(QMainWindow):
         self.combo_dataset.addItem("等待加载数据...")
         self.combo_dataset.currentIndexChanged.connect(self.switch_dataset)
         file_layout.addWidget(self.combo_dataset)
+
+        # 电荷校正与 C 1s 定标控件
+        charge_box = QHBoxLayout()
+        lbl_charge = QLabel("电荷校正 ΔBE (eV):")
+        lbl_charge.setStyleSheet("font-size: 12px; font-weight: bold; color: #b45309;")
+        
+        self.spin_charge_shift = QDoubleSpinBox()
+        self.spin_charge_shift.setRange(-50.0, 50.0)
+        self.spin_charge_shift.setSingleStep(0.05)
+        self.spin_charge_shift.setValue(0.00)
+        self.spin_charge_shift.setDecimals(2)
+        self.spin_charge_shift.valueChanged.connect(self.apply_charge_correction)
+
+        self.btn_c1s_calib = QPushButton("⚡ C 1s 定标")
+        self.btn_c1s_calib.setStyleSheet("background-color: #f59e0b; color: white; font-weight: bold; padding: 3px 8px; border-radius: 3px;")
+        self.btn_c1s_calib.clicked.connect(self.quick_c1s_calibration)
+
+        charge_box.addWidget(lbl_charge)
+        charge_box.addWidget(self.spin_charge_shift)
+        charge_box.addWidget(self.btn_c1s_calib)
+        file_layout.addLayout(charge_box)
+
         file_group.setLayout(file_layout)
         left_panel.addWidget(file_group)
 
@@ -195,11 +224,11 @@ class XPSFitterApp(QMainWindow):
         region_layout = QFormLayout()
 
         self.spin_range_min = QDoubleSpinBox()
-        self.spin_range_min.setRange(50.0, 1200.0)
+        self.spin_range_min.setRange(0.0, 1500.0)
         self.spin_range_min.valueChanged.connect(self.update_region)
 
         self.spin_range_max = QDoubleSpinBox()
-        self.spin_range_max.setRange(50.0, 1200.0)
+        self.spin_range_max.setRange(0.0, 1500.0)
         self.spin_range_max.valueChanged.connect(self.update_region)
 
         self.combo_bg_mode = QComboBox()
@@ -313,6 +342,28 @@ class XPSFitterApp(QMainWindow):
         main_layout.addWidget(right_widget, stretch=1)
 
         self.rebuild_active_system()
+
+    # ==========================================================================
+    # 电荷校正交互逻辑
+    # ==========================================================================
+    def apply_charge_correction(self):
+        """实时执行电荷校正刚性平移: E_corr = E_raw - delta_E"""
+        if self.raw_x_original is None:
+            return
+        delta_e = self.spin_charge_shift.value()
+        self.raw_x = self.raw_x_original - delta_e
+        self.update_region()
+
+    def quick_c1s_calibration(self):
+        """一键 C 1s (284.80 eV) 快速输入定标"""
+        val, ok = QInputDialog.getDouble(
+            self, "C 1s 电荷校正定标", 
+            "请输入该样品当前测得的 C 1s (sp3 C-C) 结合能峰位 (eV):", 
+            284.80, 250.0, 320.0, 2
+        )
+        if ok:
+            delta_e = val - 284.80
+            self.spin_charge_shift.setValue(delta_e)
 
     # ==========================================================================
     # 多模式 Shirley 背景交互逻辑
@@ -513,7 +564,13 @@ class XPSFitterApp(QMainWindow):
         y = y_raw[valid_mask]
 
         sort_idx = np.argsort(x)[::-1]
-        self.raw_x, self.raw_y = x[sort_idx], y[sort_idx]
+        self.raw_x_original = x[sort_idx]
+        self.raw_y = y[sort_idx]
+
+        # 应用当前电荷校正平移量
+        delta_e = self.spin_charge_shift.value()
+        self.raw_x = self.raw_x_original - delta_e
+
         self.custom_bg_anchors.clear()
         self.update_region()
 
