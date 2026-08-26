@@ -1,12 +1,13 @@
 """
-xps_app.py - XPS 多元素自动分峰分析系统 (主程序·含电荷校正与C 1s快速定标版)
+xps_app.py - XPS 多元素自动分峰分析系统 (主程序·含电荷校正与峰形选择解耦版)
 核心特性：
-1. 内置电荷校正引擎 (Charge Referencing): 支持手动能量平移微调与一键 C 1s (284.80 eV) 快速定标
-2. 动态多通道数据自适应识别 (支持 2列、4列、6列、8列等多组谱图自动解析)
-3. 元素周期表解耦集成 (调用 periodic_table_dialog.py 实现 118 元素与多元素联合解耦)
-4. 三种非弹性背景模式：自适应特征双阶梯 Shirley / 标准自洽 Shirley / 手动多点锚定 Shirley
-5. 物理分支比守恒、两端平滑收敛算子与高对比度 SCI 顶刊配色
-6. 一键导出全矩阵拟合数据 (包含基线与所有分峰)
+1. 峰形库独立解耦 (调用同级 xps_line_shapes.py，支持 Pseudo-Voigt / Asymmetric / True Voigt / Gaussian / Lorentzian 自由切换)
+2. 内置电荷校正引擎 (Charge Referencing): 支持手动能量平移微调与一键 C 1s (284.80 eV) 快速定标
+3. 动态多通道数据自适应识别 (支持 2列、4列、6列、8列等多组谱图自动解析)
+4. 元素周期表解耦集成 (调用 periodic_table_dialog.py 实现 118 元素与多元素联合解耦)
+5. 三种非弹性背景模式：自适应特征双阶梯 Shirley / 标准自洽 Shirley / 手动多点锚定 Shirley
+6. 物理分支比守恒、两端平滑收敛算子与高对比度 SCI 顶刊配色
+7. 一键导出全矩阵拟合数据 (包含基线与所有分峰)
 """
 import sys
 import io
@@ -26,13 +27,14 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 
 # 导入底层算法与各元素物理规范
 from xps_database import (
-    ALL_ELEMENT_MODULES, pseudo_voigt, apply_boundary_taper,
+    ALL_ELEMENT_MODULES, apply_boundary_taper,
     compute_iterative_shirley_bg, compute_custom_anchored_shirley_bg, 
     compute_auto_physical_shirley_bg, get_trapz_func, calculate_valence_ratios
 )
 
-# 导入解耦后的元素周期表窗口
+# 导入解耦后的元素周期表与峰形函数模块
 from periodic_table_dialog import PeriodicTableDialog
+from xps_line_shapes import AVAILABLE_LINE_SHAPES, DEFAULT_LINE_SHAPE_NAME, get_line_shape_func, symmetric_pseudo_voigt
 
 # 绘图字体与负号兼容设置
 plt.rcParams['font.sans-serif'] = ['Microsoft YaHei', 'SimHei', 'PingFang SC', 'Source Han Sans CN', 'DejaVu Sans', 'Arial']
@@ -41,12 +43,12 @@ plt.rcParams['mathtext.fontset'] = 'stix'
 
 
 # ==============================================================================
-# 0. 原子级分峰计算求值器 (严格固定参数步长，杜绝切片越界)
+# 0. 原子级分峰计算求值器 (支持动态注入可拔插峰形函数)
 # ==============================================================================
-def evaluate_atomic_component(spec_type, x, p, spec_info):
+def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_pseudo_voigt):
     """
     通用单组件物理求值器:
-    每种 spec_type 严格消费固定数量的参数，并由两端衰减算子施加闭合约束
+    每种 spec_type 严格消费固定数量的参数，并通过注入的 peak_func 计算，两端施加闭合收敛约束
     """
     col_edge, col_fill = spec_info.get("color", ('#0284c7', '#38bdf8'))
     r_branch = spec_info.get("branching_ratio", 0.50)
@@ -54,14 +56,14 @@ def evaluate_atomic_component(spec_type, x, p, spec_info):
 
     if spec_type == "singlet":
         pos, h, fwhm = p[0], p[1], p[2]
-        y_sub = apply_boundary_taper(x, pseudo_voigt(x, pos, h, fwhm))
+        y_sub = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
         return y_sub, [(y_sub, "", col_edge, col_fill, pos)], 3
 
     elif spec_type == "doublet_p":
         pos, h, fwhm, split, ffac = p[0], p[1], p[2], p[3], p[4]
         h2 = h * (r_branch / max(ffac, 1e-4))
-        y1 = apply_boundary_taper(x, pseudo_voigt(x, pos, h, fwhm))
-        y2 = apply_boundary_taper(x, pseudo_voigt(x, pos + split, h2, fwhm * ffac))
+        y1 = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
+        y2 = apply_boundary_taper(x, peak_func(x, pos + split, h2, fwhm * ffac))
         return y1 + y2, [
             (y1, "_2p3_2", col_edge, col_fill, pos),
             (y2, "_2p1_2", col_edge, col_fill, pos + split)
@@ -71,8 +73,8 @@ def evaluate_atomic_component(spec_type, x, p, spec_info):
         pos, h, fwhm, split = p[0], p[1], p[2], p[3]
         ffac = ffac_default
         h2 = h * (r_branch / max(ffac, 1e-4))
-        y1 = apply_boundary_taper(x, pseudo_voigt(x, pos, h, fwhm))
-        y2 = apply_boundary_taper(x, pseudo_voigt(x, pos + split, h2, fwhm * ffac))
+        y1 = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
+        y2 = apply_boundary_taper(x, peak_func(x, pos + split, h2, fwhm * ffac))
         return y1 + y2, [
             (y1, "_2p3_2", col_edge, col_fill, pos),
             (y2, "_2p1_2", col_edge, col_fill, pos + split)
@@ -81,8 +83,8 @@ def evaluate_atomic_component(spec_type, x, p, spec_info):
     elif spec_type == "doublet_p_p":
         pos, h, fwhm, split = p[0], p[1], p[2], p[3]
         h2 = h * 0.50
-        y1 = apply_boundary_taper(x, pseudo_voigt(x, pos, h, fwhm))
-        y2 = apply_boundary_taper(x, pseudo_voigt(x, pos + split, h2, fwhm))
+        y1 = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
+        y2 = apply_boundary_taper(x, peak_func(x, pos + split, h2, fwhm))
         return y1 + y2, [
             (y1, "_2p3_2", col_edge, col_fill, pos),
             (y2, "_2p1_2", col_edge, col_fill, pos + split)
@@ -91,8 +93,8 @@ def evaluate_atomic_component(spec_type, x, p, spec_info):
     elif spec_type == "doublet_d":
         pos, h, fwhm, split = p[0], p[1], p[2], p[3]
         h2 = h * 0.6667
-        y1 = apply_boundary_taper(x, pseudo_voigt(x, pos, h, fwhm))
-        y2 = apply_boundary_taper(x, pseudo_voigt(x, pos + split, h2, fwhm))
+        y1 = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
+        y2 = apply_boundary_taper(x, peak_func(x, pos + split, h2, fwhm))
         return y1 + y2, [
             (y1, "_3d5_2", col_edge, col_fill, pos),
             (y2, "_3d3_2", col_edge, col_fill, pos + split)
@@ -102,8 +104,8 @@ def evaluate_atomic_component(spec_type, x, p, spec_info):
         pos, h, fwhm, split = p[0], p[1], p[2], p[3]
         ffac = ffac_default
         h2 = h * (r_branch / max(ffac, 1e-4))
-        y1 = apply_boundary_taper(x, pseudo_voigt(x, pos, h, fwhm))
-        y2 = apply_boundary_taper(x, pseudo_voigt(x, pos + split, h2, fwhm * ffac))
+        y1 = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
+        y2 = apply_boundary_taper(x, peak_func(x, pos + split, h2, fwhm * ffac))
         return y1 + y2, [
             (y1, "_Sat_2p3_2", col_edge, col_fill, pos),
             (y2, "_Sat_2p1_2", col_edge, col_fill, pos + split)
@@ -116,10 +118,10 @@ def evaluate_atomic_component(spec_type, x, p, spec_info):
         h2_main = h * (r_branch / max(ffac, 1e-4))
         h2_mult = (h * m_ratio) * (r_branch / (max(ffac, 1e-4) * 1.05))
 
-        y_m1 = apply_boundary_taper(x, pseudo_voigt(x, pos, h, fwhm))
-        y_mm = apply_boundary_taper(x, pseudo_voigt(x, pos + m_shift, h * m_ratio, fwhm * 1.05))
-        y_s1 = apply_boundary_taper(x, pseudo_voigt(x, pos + split, h2_main, fwhm * ffac))
-        y_sm = apply_boundary_taper(x, pseudo_voigt(x, pos + m_shift + split, h2_mult, fwhm * ffac * 1.05))
+        y_m1 = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
+        y_mm = apply_boundary_taper(x, peak_func(x, pos + m_shift, h * m_ratio, fwhm * 1.05))
+        y_s1 = apply_boundary_taper(x, peak_func(x, pos + split, h2_main, fwhm * ffac))
+        y_sm = apply_boundary_taper(x, peak_func(x, pos + m_shift + split, h2_mult, fwhm * ffac * 1.05))
         return y_m1 + y_mm + y_s1 + y_sm, [
             (y_m1, "_Main_2p3_2", col_edge, col_fill, pos),
             (y_mm, "_Mult_2p3_2", col_m_e, col_m_f, pos + m_shift),
@@ -129,7 +131,7 @@ def evaluate_atomic_component(spec_type, x, p, spec_info):
 
     else:
         pos, h, fwhm = p[0], p[1], p[2]
-        y_sub = apply_boundary_taper(x, pseudo_voigt(x, pos, h, fwhm))
+        y_sub = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
         return y_sub, [(y_sub, "", col_edge, col_fill, pos)], 3
 
 
@@ -139,7 +141,7 @@ def evaluate_atomic_component(spec_type, x, p, spec_info):
 class XPSFitterApp(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("XPS 多元素自动分峰分析系统 (多模式 Shirley 背景·全功能版)")
+        self.setWindowTitle("XPS 多元素自动分峰分析系统 (多模式背景·可拔插峰形库·全功能版)")
         self.resize(1420, 930)
 
         self.raw_x_original = None  # 存储未经平移的原始结合能 X 数据
@@ -219,8 +221,8 @@ class XPSFitterApp(QMainWindow):
         elem_group.setLayout(elem_layout)
         left_panel.addWidget(elem_group)
 
-        # 第 3 步：区间设定与多模式背景控制
-        region_group = QGroupBox("3. 区间与非弹性背景控制")
+        # 第 3 步：区间设定、背景与峰形函数控制
+        region_group = QGroupBox("3. 区间、非弹性背景与峰形控制")
         region_layout = QFormLayout()
 
         self.spin_range_min = QDoubleSpinBox()
@@ -230,6 +232,12 @@ class XPSFitterApp(QMainWindow):
         self.spin_range_max = QDoubleSpinBox()
         self.spin_range_max.setRange(0.0, 1500.0)
         self.spin_range_max.valueChanged.connect(self.update_region)
+
+        # 峰形函数选择下拉框
+        self.combo_line_shape = QComboBox()
+        self.combo_line_shape.addItems(list(AVAILABLE_LINE_SHAPES.keys()))
+        self.combo_line_shape.setCurrentText(DEFAULT_LINE_SHAPE_NAME)
+        self.combo_line_shape.currentIndexChanged.connect(self.update_region)
 
         self.combo_bg_mode = QComboBox()
         self.combo_bg_mode.addItems([
@@ -269,6 +277,7 @@ class XPSFitterApp(QMainWindow):
 
         region_layout.addRow("Min BE (eV):", self.spin_range_min)
         region_layout.addRow("Max BE (eV):", self.spin_range_max)
+        region_layout.addRow("分峰线型 (Line Shape):", self.combo_line_shape)
         region_layout.addRow("背景扣除模式:", self.combo_bg_mode)
         region_layout.addRow("端点平滑点数:", self.spin_bg_window)
         region_layout.addRow("背景上下平移:", self.spin_bg_offset)
@@ -614,10 +623,14 @@ class XPSFitterApp(QMainWindow):
         self.canvas.draw()
 
     # ==========================================================================
-    # 通用动态拟合计算调度引擎
+    # 通用动态拟合计算调度引擎 (支持动态峰形函数)
     # ==========================================================================
     def run_fit(self):
         if self.fit_x is None or len(self.fit_x) < 10: return
+
+        # 获取用户当前选定的峰形函数
+        selected_shape_name = self.combo_line_shape.currentText()
+        active_peak_func = get_line_shape_func(selected_shape_name)
 
         y_net_raw = np.maximum(self.fit_y - self.fit_bg, 0)
         y_net = apply_boundary_taper(self.fit_x, y_net_raw)
@@ -687,7 +700,9 @@ class XPSFitterApp(QMainWindow):
             idx = 0
             y_model = np.zeros_like(x_data)
             for item in species_list:
-                y_sub, _, n_consumed = evaluate_atomic_component(item["type"], x_data, params[idx:], item["spec"])
+                y_sub, _, n_consumed = evaluate_atomic_component(
+                    item["type"], x_data, params[idx:], item["spec"], peak_func=active_peak_func
+                )
                 y_model += y_sub
                 idx += n_consumed
             return y_model
@@ -707,7 +722,10 @@ class XPSFitterApp(QMainWindow):
             export_columns = [self.fit_x, self.fit_y, self.fit_bg]
 
             y_total_net = np.zeros_like(self.fit_x)
-            report_sections = ["===== XPS 自由组装分峰结果 ====="]
+            report_sections = [
+                "===== XPS 自由组装分峰结果 =====",
+                f"• 当前使用线型: {selected_shape_name}"
+            ]
             evaluated_components = []
 
             idx = 0
@@ -716,7 +734,9 @@ class XPSFitterApp(QMainWindow):
                 sym = item["sym"]
                 s_type = item["type"]
 
-                y_comp, subpeaks, n_consumed = evaluate_atomic_component(s_type, self.fit_x, popt[idx:], spec)
+                y_comp, subpeaks, n_consumed = evaluate_atomic_component(
+                    s_type, self.fit_x, popt[idx:], spec, peak_func=active_peak_func
+                )
                 y_total_net += y_comp
 
                 evaluated_components.append({
