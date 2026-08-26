@@ -1,8 +1,11 @@
 """
 xps_database/elements/__init__.py - 动态元素模块聚合注册表
+包含所有已适配元素的物理规范与化学态定义模块。
 """
-from . import fe, v, mo, p, o, cs, gd, indium, sb, c, y, s, si, sc, n, nb, cl, lu
-from . import b   # 导入 B 模块
+from . import (
+    fe, v, mo, p, o, cs, gd, indium, sb, 
+    c, y, s, si, sc, n, nb, cl, lu, b, mn
+)
 
 ALL_ELEMENT_MODULES = {
     "Fe": fe,
@@ -23,5 +26,6 @@ ALL_ELEMENT_MODULES = {
     "Nb": nb,
     "Cl": cl,
     "Lu": lu,
-    "B": b,       # 注册 B 符号映射
+    "B": b,
+    "Mn": mn,
 }
