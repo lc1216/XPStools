@@ -1,13 +1,10 @@
 """
-xps_app.py - XPS 多元素自动分峰分析系统 (主程序·含电荷校正与峰形选择解耦版)
-核心特性：
-1. 峰形库独立解耦 (调用同级 xps_line_shapes.py，支持 Pseudo-Voigt / Asymmetric / True Voigt / Gaussian / Lorentzian 自由切换)
-2. 内置电荷校正引擎 (Charge Referencing): 支持手动能量平移微调与一键 C 1s (284.80 eV) 快速定标
-3. 动态多通道数据自适应识别 (支持 2列、4列、6列、8列等多组谱图自动解析)
-4. 元素周期表解耦集成 (调用 periodic_table_dialog.py 实现 118 元素与多元素联合解耦)
-5. 三种非弹性背景模式：自适应特征双阶梯 Shirley / 标准自洽 Shirley / 手动多点锚定 Shirley
-6. 物理分支比守恒、两端平滑收敛算子与高对比度 SCI 顶刊配色
-7. 一键导出全矩阵拟合数据 (包含基线与所有分峰)
+xps_app.py - XPS 多元素自动分峰分析系统 (主程序·模块全面解耦版)
+架构体系：
+1. 峰形库全面解耦至 xps_line_shapes.py
+2. 背景基线库全面解耦至 xps_backgrounds.py
+3. 数据导出与报告中心全面解耦至 xps_exporter.py
+4. 元素周期表窗体解耦至 periodic_table_dialog.py
 """
 import sys
 import io
@@ -25,16 +22,14 @@ import matplotlib.patches as mpatches
 from matplotlib.lines import Line2D
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 
-# 导入底层算法与各元素物理规范
-from xps_database import (
-    ALL_ELEMENT_MODULES, apply_boundary_taper,
-    compute_iterative_shirley_bg, compute_custom_anchored_shirley_bg, 
-    compute_auto_physical_shirley_bg, get_trapz_func, calculate_valence_ratios
-)
+# 导入底层数据库与定量工具
+from xps_database import ALL_ELEMENT_MODULES, apply_boundary_taper, get_trapz_func, calculate_valence_ratios
 
-# 导入解耦后的元素周期表与峰形函数模块
+# 导入解耦后的独立功能模块
 from periodic_table_dialog import PeriodicTableDialog
 from xps_line_shapes import AVAILABLE_LINE_SHAPES, DEFAULT_LINE_SHAPE_NAME, get_line_shape_func, symmetric_pseudo_voigt
+from xps_backgrounds import AVAILABLE_BACKGROUND_MODES, calculate_background
+from xps_exporter import export_fitting_results
 
 # 绘图字体与负号兼容设置
 plt.rcParams['font.sans-serif'] = ['Microsoft YaHei', 'SimHei', 'PingFang SC', 'Source Han Sans CN', 'DejaVu Sans', 'Arial']
@@ -151,7 +146,7 @@ class XPSFitterApp(QMainWindow):
         self.fit_x = None
         self.fit_y = None
         self.fit_bg = None
-        self.last_fit_export_data = None
+        self.last_fit_context = None
         
         # 默认初始选定 Fe 体系 8 峰推荐模型
         self.active_selection = {
@@ -233,18 +228,16 @@ class XPSFitterApp(QMainWindow):
         self.spin_range_max.setRange(0.0, 1500.0)
         self.spin_range_max.valueChanged.connect(self.update_region)
 
-        # 峰形函数选择下拉框
+        # 峰形函数选择下拉框 (数据驱动于 xps_line_shapes.py)
         self.combo_line_shape = QComboBox()
         self.combo_line_shape.addItems(list(AVAILABLE_LINE_SHAPES.keys()))
         self.combo_line_shape.setCurrentText(DEFAULT_LINE_SHAPE_NAME)
         self.combo_line_shape.currentIndexChanged.connect(self.update_region)
 
+        # 背景模式选择下拉框 (数据驱动于 xps_backgrounds.py)
         self.combo_bg_mode = QComboBox()
-        self.combo_bg_mode.addItems([
-            "自适应特征双阶梯 Shirley (过渡金属推荐)",
-            "标准自洽迭代 Shirley (主族窄窗推荐)",
-            "手动多点锚定约束 Shirley"
-        ])
+        for k in sorted(AVAILABLE_BACKGROUND_MODES.keys()):
+            self.combo_bg_mode.addItem(AVAILABLE_BACKGROUND_MODES[k][0])
         self.combo_bg_mode.currentIndexChanged.connect(self.on_bg_mode_changed)
 
         self.spin_bg_window = QSpinBox()
@@ -295,7 +288,7 @@ class XPSFitterApp(QMainWindow):
         self.param_scroll.setWidget(self.param_container)
         left_panel.addWidget(self.param_scroll)
 
-        # 第 5 步：执行运算与结果导出
+        # 第 5 步：执行运算与结果导出 (直接委托给 xps_exporter)
         fit_group = QGroupBox("5. 执行运算与结果导出")
         fit_layout = QVBoxLayout()
         
@@ -303,7 +296,7 @@ class XPSFitterApp(QMainWindow):
         self.btn_fit.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 9px; border-radius: 4px;")
         self.btn_fit.clicked.connect(self.run_fit)
 
-        self.btn_export = QPushButton("导出拟合数据 (TXT / CSV)")
+        self.btn_export = QPushButton("导出拟合数据 / 物理报告")
         self.btn_export.setStyleSheet("background-color: #059669; color: white; font-weight: bold; padding: 9px; border-radius: 4px;")
         self.btn_export.clicked.connect(self.export_data)
 
@@ -393,8 +386,10 @@ class XPSFitterApp(QMainWindow):
             self.btn_clear_anchors.setEnabled(False)
             if index == 0:
                 self.lbl_anchor_status.setText("模式: 自动寻找鞍点双阶梯非弹性散射")
-            else:
+            elif index == 1:
                 self.lbl_anchor_status.setText("模式: 标准自洽单端迭代 Shirley")
+            elif index == 3:
+                self.lbl_anchor_status.setText("模式: Linear 简单线性基线")
         self.update_region()
 
     def on_pick_mode_toggled(self, checked):
@@ -576,7 +571,6 @@ class XPSFitterApp(QMainWindow):
         self.raw_x_original = x[sort_idx]
         self.raw_y = y[sort_idx]
 
-        # 应用当前电荷校正平移量
         delta_e = self.spin_charge_shift.value()
         self.raw_x = self.raw_x_original - delta_e
 
@@ -592,17 +586,13 @@ class XPSFitterApp(QMainWindow):
         if len(self.fit_x) > 5:
             win = self.spin_bg_window.value()
             off = self.spin_bg_offset.value()
-            bg_mode = self.combo_bg_mode.currentIndex()
+            bg_mode_idx = self.combo_bg_mode.currentIndex()
 
-            if bg_mode == 0:
-                self.fit_bg = compute_auto_physical_shirley_bg(self.fit_x, self.fit_y, window=win, bg_offset=off)
-            elif bg_mode == 1:
-                self.fit_bg = compute_iterative_shirley_bg(self.fit_x, self.fit_y, window=win, bg_offset=off)
-            else:
-                if len(self.custom_bg_anchors) >= 2:
-                    self.fit_bg = compute_custom_anchored_shirley_bg(self.fit_x, self.fit_y, self.custom_bg_anchors, bg_offset=off)
-                else:
-                    self.fit_bg = compute_auto_physical_shirley_bg(self.fit_x, self.fit_y, window=win, bg_offset=off)
+            # 调用独立模块 xps_backgrounds.py 的统一调度函数
+            self.fit_bg = calculate_background(
+                bg_mode_idx, self.fit_x, self.fit_y,
+                window=win, bg_offset=off, anchors=self.custom_bg_anchors
+            )
             self.plot_preview()
 
     def plot_preview(self):
@@ -623,12 +613,11 @@ class XPSFitterApp(QMainWindow):
         self.canvas.draw()
 
     # ==========================================================================
-    # 通用动态拟合计算调度引擎 (支持动态峰形函数)
+    # 通用动态拟合计算调度引擎
     # ==========================================================================
     def run_fit(self):
         if self.fit_x is None or len(self.fit_x) < 10: return
 
-        # 获取用户当前选定的峰形函数
         selected_shape_name = self.combo_line_shape.currentText()
         active_peak_func = get_line_shape_func(selected_shape_name)
 
@@ -724,7 +713,8 @@ class XPSFitterApp(QMainWindow):
             y_total_net = np.zeros_like(self.fit_x)
             report_sections = [
                 "===== XPS 自由组装分峰结果 =====",
-                f"• 当前使用线型: {selected_shape_name}"
+                f"• 当前使用线型: {selected_shape_name}",
+                f"• 当前背景模式: {self.combo_bg_mode.currentText()}"
             ]
             evaluated_components = []
 
@@ -771,9 +761,21 @@ class XPSFitterApp(QMainWindow):
             _, quant_report = calculate_valence_ratios(evaluated_components, self.fit_x, trapz)
             report_sections.append(quant_report)
 
-            self.last_fit_export_data = {
-                "headers": export_headers,
-                "columns": export_columns
+            self.last_fit_context = {
+                "x": self.fit_x,
+                "y_raw": self.fit_y,
+                "y_bg": self.fit_bg,
+                "y_total": y_total,
+                "charge_shift": self.spin_charge_shift.value(),
+                "line_shape": selected_shape_name,
+                "bg_mode": self.combo_bg_mode.currentText(),
+                "evaluated_components": evaluated_components,
+                "quant_report": quant_report,
+                "report_text": "\n".join(report_sections),
+                "export_headers": export_headers,
+                "export_columns": export_columns,
+                "active_selection": self.active_selection,
+                "trapz_func": trapz,
             }
 
             # ====================== 绘图渲染 ======================
@@ -802,32 +804,11 @@ class XPSFitterApp(QMainWindow):
             QMessageBox.critical(self, "拟合未收敛", f"优化未收敛，请检查数据或调整参数初值。\n错误详情: {str(e)}")
 
     def export_data(self):
-        if self.last_fit_export_data is None:
+        """数据导出完全委托给 xps_exporter.py 处理"""
+        if self.last_fit_context is None:
             QMessageBox.warning(self, "未拟合", "请先点击【开始高精度拟合】计算出结果后再导出数据！")
             return
-
-        file_path, selected_filter = QFileDialog.getSaveFileName(
-            self, "导出拟合数据矩阵", "", "CSV 逗号分隔文件 (*.csv);;TXT 制表符分隔文本 (*.txt);;All Files (*)"
-        )
-        if not file_path: return
-
-        try:
-            headers = self.last_fit_export_data["headers"]
-            columns = self.last_fit_export_data["columns"]
-            data_matrix = np.column_stack(columns)
-
-            is_csv = file_path.lower().endswith(".csv") or ("*.csv" in selected_filter and not file_path.lower().endswith(".txt"))
-            if is_csv and not file_path.lower().endswith(".csv"): file_path += ".csv"
-            elif not is_csv and not file_path.lower().endswith(".txt"): file_path += ".txt"
-
-            delimiter = "," if is_csv else "\t"
-            header_str = delimiter.join(headers)
-
-            np.savetxt(file_path, data_matrix, delimiter=delimiter, header=header_str, comments='', fmt='%.4f')
-            QMessageBox.information(self, "导出成功", f"拟合数据矩阵（包含完整基线背底与各分峰）已成功导出！\n\n文件格式: {'CSV' if is_csv else 'TXT'}\n保存路径: {file_path}")
-
-        except Exception as e:
-            QMessageBox.critical(self, "导出失败", f"写入文件时发生错误: {str(e)}")
+        export_fitting_results(self, self.last_fit_context)
 
 
 if __name__ == "__main__":

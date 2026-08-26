@@ -1,6 +1,6 @@
 """
-xps_line_shapes.py - XPS 光电子能谱线型函数库 (与 xps_app.py 同级独立模块)
-支持对称伪 Voigt、非对称金属拖尾峰、纯高斯、纯洛伦兹及数值卷积 Voigt 峰。
+xps_line_shapes.py - XPS 光电子能谱线型函数库 (同级独立模块)
+包含：对称伪 Voigt (SGL/GL)、非对称金属拖尾峰 (AGL/LF)、数值卷积 Voigt、纯高斯、纯洛伦兹。
 """
 import numpy as np
 from scipy.special import voigt_profile
@@ -11,7 +11,7 @@ from scipy.special import voigt_profile
 # ==============================================================================
 
 def gaussian_peak(x, pos, height, fwhm):
-    """纯高斯线型 (Gaussian, 代表仪器高斯展宽与热展宽)"""
+    """纯高斯线型 (Gaussian, 代表仪器高斯分辨率与热展宽)"""
     sigma = fwhm / (2.0 * np.sqrt(2.0 * np.log(2.0)))
     return height * np.exp(-((x - pos) ** 2) / (2.0 * max(sigma, 1e-6) ** 2))
 
@@ -25,7 +25,7 @@ def lorentzian_peak(x, pos, height, fwhm):
 def symmetric_pseudo_voigt(x, pos, height, fwhm, eta=0.30):
     """
     对称伪 Voigt 线型 (Symmetric Pseudo-Voigt / SGL / GL)
-    默认标准推荐：高斯与洛伦兹线性加权组合 (默认洛伦兹占比 eta = 30%)
+    默认推荐：高斯与洛伦兹线性加权组合 (默认洛伦兹占比 eta = 30%)
     适用于：聚阴离子化合物、金属氧化物、半导体及主族官能团等绝大多数常规 XPS 分峰
     """
     g = gaussian_peak(x, pos, height, fwhm)
@@ -33,15 +33,18 @@ def symmetric_pseudo_voigt(x, pos, height, fwhm, eta=0.30):
     return (1.0 - eta) * g + eta * l
 
 
+# 为兼容旧版代码保留别名
+pseudo_voigt = symmetric_pseudo_voigt
+
+
 def asymmetric_pseudo_voigt(x, pos, height, fwhm, eta=0.30, asym=0.18):
     """
     非对称伪 Voigt 线型 (Asymmetric Pseudo-Voigt / AGL)
     在高结合能端 (x > pos) 引入非对称传导电子微激发拖尾算子
-    适用于：共轭石墨化碳 (sp2 C=C)、零价金属单质 (Fe0, Pt0, Mo0, In0 等)
+    适用于：共轭石墨化碳 (sp2 C=C)、零价金属单质 (Fe0, Pt0, Mo0, In0, Nb0 等)
     """
     y_sym = symmetric_pseudo_voigt(x, pos, height, fwhm, eta=eta)
     diff = x - pos
-    # 仅在高结合能端施加非线性阻尼指数拖尾
     tail_modifier = np.where(
         diff > 0,
         1.0 + asym * (diff / (fwhm + 1e-6)) ** 2 / (1.0 + (diff / (2.0 * fwhm + 1e-6)) ** 2),
@@ -64,7 +67,7 @@ def true_voigt(x, pos, height, fwhm):
 
 
 # ==============================================================================
-# 2. 峰形函数聚合注册表
+# 2. 峰形函数注册表与调度入口
 # ==============================================================================
 
 AVAILABLE_LINE_SHAPES = {
