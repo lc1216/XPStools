@@ -1,10 +1,14 @@
-XPS_VB_Analyzer/
-│
-├── main.py              # 程序入口
-├── core/
+XPStools/
+├── .vscode/
+├── XPS_VB_Analyzer/
+├── xps_database/
+│   ├── elements/
 │   ├── __init__.py
-│   └── data_loader.py   # 负责解析 XPS txt 文件
-└── ui/
-    ├── __init__.py
-    ├── main_window.py   # PyQt6 界面布局与逻辑
-    └── canvas.py        # Matplotlib 画布组件
+│   ├── common.py
+│   └── quantification.py
+├── periodic_table_dialog.py
+├── xps_app.py
+├── xps_backgrounds.py
+├── xps_exporter.py
+├── xps_line_shapes.py
+└── tree.txt

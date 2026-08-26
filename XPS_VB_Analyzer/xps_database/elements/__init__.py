@@ -1,8 +1,8 @@
 """
 xps_database/elements/__init__.py - 动态元素模块聚合注册表
 """
-from . import fe, v, mo, p, o, cs, gd, indium, sb, c, y, s, si, sc, n, nb
-from . import cl  # 导入 Cl 模块
+from . import fe, v, mo, p, o, cs, gd, indium, sb, c, y, s, si, sc, n, nb, cl, lu
+from . import b   # 导入 B 模块
 
 ALL_ELEMENT_MODULES = {
     "Fe": fe,
@@ -21,5 +21,7 @@ ALL_ELEMENT_MODULES = {
     "Sc": sc,
     "N": n,
     "Nb": nb,
-    "Cl": cl,     # 注册 Cl 符号映射
+    "Cl": cl,
+    "Lu": lu,
+    "B": b,       # 注册 B 符号映射
 }
