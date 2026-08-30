@@ -1,20 +1,51 @@
 """
-xps_database/quantification.py - XPS 元素化学态与相对含量定量计算引擎
-负责将拟合后的各个原子级子峰、多重态伴峰及卫星峰按物理价态归并，并计算相对摩尔比例。
+xps_database/quantification.py - XPS 元素相对摩尔比与价态相对含量综合定量计算引擎
+1. 元素间原子摩尔比与 Atomic% 定量分析 (基于 Al Ka Scofield RSF 灵敏度因子校正)
+2. 元素内部各价态/物种相对占比分析
 """
 import numpy as np
 
 
+# ==============================================================================
+# 0. 标准 XPS 相对灵敏度因子库 (RSF / Scofield Factors, 以 C 1s = 1.00 为基准, Al Ka)
+# ==============================================================================
+DEFAULT_RSF = {
+    "C": 1.000,      # C 1s
+    "O": 2.930,      # O 1s
+    "N": 1.800,      # N 1s
+    "B": 0.486,      # B 1s
+    "P": 1.190,      # P 2p (若使用 P 2s 则约为 1.48)
+    "S": 1.680,      # S 2p
+    "Cl": 2.290,     # Cl 2p
+    "Si": 0.817,     # Si 2p
+    "Sc": 7.500,     # Sc 2p
+    "V": 6.370,      # V 2p
+    "Mn": 9.170,     # Mn 2p
+    "Fe": 10.820,    # Fe 2p
+    "Mo": 9.500,     # Mo 3d
+    "Y": 5.740,      # Y 3d
+    "Nb": 8.210,     # Nb 3d
+    "In": 13.600,    # In 3d
+    "Sb": 18.000,    # Sb 3d
+    "Cs": 23.000,    # Cs 3d
+    "Gd": 28.000,    # Gd 3d (Gd 4d 约为 6.10)
+    "Lu": 6.800,     # Lu 4d
+}
+
+
+# ==============================================================================
+# 1. 价态与物种名称清洗归并
+# ==============================================================================
 def get_clean_valence_name(key, name):
     """
     根据物种的 key 和 name 提取精简标准的价态/物种分类名称 (用于定量合并)
     """
-    # 铁体系 (主峰、多重态、卫星峰统一归并)
+    # 铁体系
     if "Fe2+" in key: return "Fe2+"
     if "Fe3+" in key: return "Fe3+"
     if "Fe0" in key: return "Fe0"
 
-    # 锰体系 (主峰、选配多重态伴峰、卫星峰统一归并)
+    # 锰体系
     if "Mn2+" in key: return "Mn2+"
     if "Mn3+" in key: return "Mn3+"
     if "Mn4+" in key: return "Mn4+"
@@ -121,18 +152,14 @@ def get_clean_valence_name(key, name):
     return name.split("(")[0].strip()
 
 
+# ==============================================================================
+# 2. 多元素原子摩尔比与各价态相对含量综合计算
+# ==============================================================================
 def calculate_valence_ratios(evaluated_components, fit_x, trapz_func):
     """
-    计算各元素内部价态物种的积分面积与相对百分比
-    
-    参数:
-        evaluated_components: list of dict, 每个元素/物种及其子峰计算结果
-        fit_x: np.ndarray, 结合能 X 轴数据
-        trapz_func: 数值积分函数 (np.trapezoid 或 np.trapz)
-        
-    返回:
-        valence_results: dict, 按元素分组的各物种绝对面积与占比
-        quant_report: str, 格式化后的相对含量定量分析报告文本
+    综合定量计算函数：
+    1. 计算多元素之间的相对原子摩尔比 (Atomic Ratio & At.%)
+    2. 计算各元素内部价态/物种的相对百分比
     """
     element_areas = {}
 
@@ -142,7 +169,7 @@ def calculate_valence_ratios(evaluated_components, fit_x, trapz_func):
         spec = comp["spec"]
         subpeaks = comp["subpeaks"]
 
-        # 计算当前物种下所有子峰 (含主峰、伴峰、多重态、双峰) 的净积分面积之和
+        # 计算当前物种下所有子峰的净积分面积之和
         comp_area = 0.0
         for sub_y, _, _, _, _ in subpeaks:
             area = float(abs(trapz_func(sub_y, fit_x)))
@@ -158,14 +185,59 @@ def calculate_valence_ratios(evaluated_components, fit_x, trapz_func):
 
         element_areas[sym][clean_name] += comp_area
 
-    # 格式化输出报告
-    report_lines = ["\n==== 元素价态 / 物种相对含量占比 ===="]
+    report_lines = []
     valence_results = {}
+
+    # --------------------------------------------------------------------------
+    # 模块 A: 跨元素相对原子比例与摩尔比计算 (仅当包含多个元素时或多元素联合分析时)
+    # --------------------------------------------------------------------------
+    elem_total_raw_areas = {}
+    elem_atomic_amounts = {}
+
+    for sym, states in element_areas.items():
+        raw_area_sum = sum(states.values())
+        elem_total_raw_areas[sym] = raw_area_sum
+        rsf = DEFAULT_RSF.get(sym, 1.000)
+        elem_atomic_amounts[sym] = raw_area_sum / max(rsf, 1e-6)
+
+    total_atomic_amount = sum(elem_atomic_amounts.values())
+    total_raw_area = sum(elem_total_raw_areas.values())
+
+    if len(element_areas) >= 2:
+        report_lines.append("\n==== 多元素相对原子比例与化学计量比 (Inter-Element Quantification) ====")
+        report_lines.append("【各元素原子浓度百分比 (RSF-Corrected Atomic %)】:")
+        
+        elem_names_list = list(element_areas.keys())
+        first_elem = elem_names_list[0]
+        base_atomic_amount = elem_atomic_amounts[first_elem]
+
+        molar_ratio_parts = []
+
+        for sym in elem_names_list:
+            at_pct = (elem_atomic_amounts[sym] / max(total_atomic_amount, 1e-12)) * 100.0
+            area_pct = (elem_total_raw_areas[sym] / max(total_raw_area, 1e-12)) * 100.0
+            rsf = DEFAULT_RSF.get(sym, 1.000)
+            
+            # 计算以第一元素为基准的相对摩尔比例
+            ratio_to_base = elem_atomic_amounts[sym] / max(base_atomic_amount, 1e-12)
+            molar_ratio_parts.append(f"{sym} ({ratio_to_base:.2f})")
+
+            report_lines.append(
+                f"  • {sym:<3}: 原子占比 (At.%) = {at_pct:>5.2f} % | 面积占比 = {area_pct:>5.2f} % (RSF: {rsf:.3f})"
+            )
+
+        report_lines.append(f"\n【元素相对摩尔比 (Normalized to {first_elem})】: " + " : ".join(molar_ratio_parts))
+        report_lines.append("-" * 72)
+
+    # --------------------------------------------------------------------------
+    # 模块 B: 各元素内部价态 / 物种相对含量占比
+    # --------------------------------------------------------------------------
+    report_lines.append("\n==== 元素内部价态 / 物种相对含量占比 (Intra-Element Valence Distribution) ====")
 
     for sym, states in element_areas.items():
         total_elem_area = sum(states.values())
         valence_results[sym] = {}
-        report_lines.append(f"\n【{sym} 相对比例】:")
+        report_lines.append(f"\n【{sym} 价态相对比例】:")
 
         if total_elem_area <= 1e-9:
             for state_name in states:
