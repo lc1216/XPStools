@@ -1,7 +1,5 @@
 """
 xps_database/quantification.py - XPS 元素相对摩尔比与价态相对含量综合定量计算引擎
-1. 元素间原子摩尔比与 Atomic% 定量分析 (基于 Al Ka Scofield RSF 灵敏度因子校正)
-2. 元素内部各价态/物种相对占比分析
 """
 import numpy as np
 
@@ -10,33 +8,31 @@ import numpy as np
 # 0. 标准 XPS 相对灵敏度因子库 (RSF / Scofield Factors, 以 C 1s = 1.00 为基准, Al Ka)
 # ==============================================================================
 DEFAULT_RSF = {
-    "C": 1.000,      # C 1s
-    "O": 2.930,      # O 1s
-    "N": 1.800,      # N 1s
-    "B": 0.486,      # B 1s
-    "P": 1.190,      # P 2p (若使用 P 2s 则约为 1.48)
-    "S": 1.680,      # S 2p
-    "Cl": 2.290,     # Cl 2p
-    "Si": 0.817,     # Si 2p
-    "Sc": 7.500,     # Sc 2p
-    "V": 6.370,      # V 2p
-    "Mn": 9.170,     # Mn 2p
-    "Fe": 10.820,    # Fe 2p
-    "Ni": 14.610,    # Ni 2p
-    "Mo": 9.500,     # Mo 3d
-    "Y": 5.740,      # Y 3d
-    "Nb": 8.210,     # Nb 3d
-    "In": 13.600,    # In 3d
-    "Sn": 15.800,    # Sn 3d
-    "Sb": 18.000,    # Sb 3d
-    "Cs": 23.000,    # Cs 3d
-    "Gd": 28.000,    # Gd 3d (Gd 4d 约为 6.10)
-    "Lu": 6.800,     # Lu 4d
-    "Bi": 9.130,     # Bi 4f (Al Ka 标准 Scofield 因子)
-    "Ce": 24.400,     # Ce 3d (Scofield RSF, Al Ka)
-    "Cu": 15.860,    # Cu 2p
-    "Au": 17.100,    # Au 4f
-    "Ca": 5.130,      # Ca 2p
+    # 碱金属/碱土金属/主族轻元素与卤素
+    "Li": 0.056, "Be": 0.160, "B": 0.486, "C": 1.000, "N": 1.800, "O": 2.930, "F": 4.430,
+    "Na": 8.520, "Mg": 0.350, "Al": 0.537, "Si": 0.817, "P": 1.190, "S": 1.680, "Cl": 2.290,
+    "Ar": 2.740,      # Ar 2p (离子注入残留/标定)
+    "K": 3.970, "Ca": 5.130, "Rb": 4.400, "Sr": 5.370, "Ba": 29.800, "Br": 2.840, "I": 19.100,
+
+    # 3d 过渡金属
+    "Sc": 7.500, "Ti": 7.910, "V": 6.370, "Cr": 7.690, "Mn": 9.170, "Fe": 10.820,
+    "Co": 12.600, "Ni": 14.610, "Cu": 15.860, "Zn": 18.920,
+
+    # 主族半导体、4d / 5d 重金属与催化贵金属
+    "Ga": 10.800, "Ge": 18.200, "As": 1.760, "Se": 2.420, "Y": 5.740, "Zr": 7.040,
+    "Nb": 8.210, "Mo": 9.500, "Ru": 12.800, "Rh": 14.200, "Pd": 16.000, "Ag": 18.040,
+    "Cd": 19.500, "In": 13.600, "Sn": 15.800, "Sb": 18.000, "Te": 20.000, "Cs": 23.000,
+    "Hf": 8.240, "Ta": 8.620, "W": 9.800, "Re": 11.200, "Os": 8.400, "Ir": 13.000,
+    "Pt": 15.400, "Au": 17.100, "Hg": 16.200, "Tl": 19.800, "Pb": 22.790, "Bi": 9.130,
+
+    # 镧系稀土全集 (La - Lu)
+    "La": 28.500, "Ce": 24.400, "Pr": 26.200, "Nd": 28.100, "Sm": 31.000, "Eu": 33.500,
+    "Gd": 28.000, "Tb": 6.100, "Dy": 6.250, "Ho": 6.400, "Er": 6.550, "Tm": 6.700,
+    "Yb": 6.750, "Lu": 6.800,
+
+    # 锕系元素
+    "Th": 26.800,    # Th 4f
+    "U": 33.400,     # U 4f
 }
 
 
@@ -47,149 +43,184 @@ def get_clean_valence_name(key, name):
     """
     根据物种的 key 和 name 提取精简标准的价态/物种分类名称 (用于定量合并)
     """
-    # 铁体系
-    if "Fe2+" in key: return "Fe2+"
-    if "Fe3+" in key: return "Fe3+"
-    if "Fe0" in key: return "Fe0"
+    # 氩体系
+    if "Ar_implanted" in key: return "Ar (注入态/刻蚀残留)"
+    if "Ar_trapped" in key: return "Ar (孔道捕集态)"
 
-    # 钙体系
-    if "Ca_CO3" in key: return "CaCO3 (碳酸钙)"
-    if "Ca_oxide" in key: return "CaO / Ca-OH"
-    if "Ca_halide" in key: return "CaF2 / Ca-卤化物"
-    if "Ca0" in key: return "Ca0 (金属态)"
+    # Os, Hg, Th, U 体系
+    if "Os0" in key: return "Os0"
+    if "Os4+" in key: return "Os4+"
+    if "Hg0" in key: return "Hg0"
+    if "Hg2+" in key: return "Hg2+"
+    if "Th4+" in key: return "Th4+"
+    if "Th0" in key: return "Th0"
+    if "U4+" in key: return "U4+"
+    if "U6+" in key: return "U6+"
 
-    # 镍体系
-    if "Ni2+" in key: return "Ni2+"
-    if "Ni3+" in key: return "Ni3+"
-    if "Ni0" in key: return "Ni0"
+    # 镧系稀土体系
+    if "Pr3+" in key: return "Pr3+"
+    if "Pr4+" in key: return "Pr4+"
+    if "Nd3+" in key: return "Nd3+"
+    if "Nd0" in key: return "Nd0"
+    if "Sm3+" in key: return "Sm3+"
+    if "Sm2+" in key: return "Sm2+"
+    if "Eu3+" in key: return "Eu3+"
+    if "Eu2+" in key: return "Eu2+"
+    if "Tb3+" in key: return "Tb3+"
+    if "Dy3+" in key: return "Dy3+"
+    if "Ho3+" in key: return "Ho3+"
+    if "Er3+" in key: return "Er3+"
+    if "Tm3+" in key: return "Tm3+"
+    if "Yb3+" in key: return "Yb3+"
+    if "Yb2+" in key: return "Yb2+"
+    if "La3+" in key or "La" in key: return "La3+"
+    if "Ce4+" in key: return "Ce4+"
+    if "Ce3+" in key: return "Ce3+"
+    if "Gd" in key: return "Gd3+"
+    if "Lu3+" in key: return "Lu3+"
 
-    # 锡体系 (标准 Sn 3d)
-    if "Sn4+" in key: return "Sn4+"
-    if "Sn2+" in key: return "Sn2+"
-    if "Sn0" in key: return "Sn0"
-
-    # 铋体系 (新增 Bi 4f 各价态分类)
-    if "Bi3+" in key: return "Bi3+"
-    if "Bi_suboxide" in key: return "Bi(3-x)+ (亚氧化态)"
-    if "Bi0" in key: return "Bi0"
-
-    # 锰体系
+    # 周期表其余元素归并
+    if "Be2+" in key: return "Be2+"
+    if "Be0" in key: return "Be0"
+    if "As3_" in key: return "As3-"
+    if "As3+" in key: return "As3+"
+    if "Rb" in key: return "Rb+"
+    if "Cd2+" in key: return "Cd2+"
+    if "Cd0" in key: return "Cd0"
+    if "Re0" in key: return "Re0"
+    if "Re4+" in key: return "Re4+"
+    if "Re7+" in key: return "Re7+"
+    if "Tl1+" in key: return "Tl+"
+    if "Tl0" in key: return "Tl0"
+    if "Sr2+" in key: return "Sr2+"
+    if "Sr0" in key: return "Sr0"
+    if "Ba2+" in key: return "Ba2+"
+    if "Ba0" in key: return "Ba0"
+    if "Ga3+" in key: return "Ga3+"
+    if "Ga0" in key: return "Ga0"
+    if "Se2_" in key: return "Se2-"
+    if "Se0" in key: return "Se0"
+    if "Se4+" in key: return "Se4+"
+    if "Te0" in key: return "Te0"
+    if "Te4+" in key: return "Te4+"
+    if "Hf4+" in key: return "Hf4+"
+    if "Hf0" in key: return "Hf0"
+    if "Ir0" in key: return "Ir0"
+    if "Ir4+" in key: return "Ir4+"
+    if "Rh0" in key: return "Rh0"
+    if "Rh3+" in key: return "Rh3+"
+    if "Ta5+" in key: return "Ta5+"
+    if "Ta0" in key: return "Ta0"
+    if "Br_inorganic" in key: return "Br-"
+    if "Br_organic" in key: return "C-Br"
+    if "I_inorganic" in key: return "I-"
+    if "I_iodate" in key: return "IO3-"
+    if "Ge4+" in key: return "Ge4+"
+    if "Ge0" in key: return "Ge0"
+    if "Na" in key: return "Na+" if "salt" in key else "Na0"
+    if "Mg2+" in key: return "Mg2+"
+    if "Mg0" in key: return "Mg0"
+    if "K_ion" in key: return "K+"
+    if "Ca_CO3" in key: return "CaCO3"
+    if "Ca_oxide" in key: return "CaO"
+    if "Ca_halide" in key: return "Ca-卤化物"
+    if "Ca0" in key: return "Ca0"
+    if "Li_SEI" in key: return "Li2CO3 / Li2O"
+    if "Li_fluoride" in key: return "LiF"
+    if "Li0" in key: return "Li0"
+    if "Ti4+" in key: return "Ti4+"
+    if "Ti3+" in key: return "Ti3+"
+    if "Ti0" in key: return "Ti0"
+    if "Cr3+" in key: return "Cr3+"
+    if "Cr6+" in key: return "Cr6+"
+    if "Cr0" in key: return "Cr0"
     if "Mn2+" in key: return "Mn2+"
     if "Mn3+" in key: return "Mn3+"
     if "Mn4+" in key: return "Mn4+"
     if "Mn0" in key: return "Mn0"
-
-    # 钒体系
-    if "V3+" in key: return "V3+"
-    if "V4+" in key: return "V4+"
-    if "V5+" in key: return "V5+"
-
-    # 钼体系
+    if "Fe2+" in key: return "Fe2+"
+    if "Fe3+" in key: return "Fe3+"
+    if "Fe0" in key: return "Fe0"
+    if "Co3+" in key: return "Co3+"
+    if "Co2+" in key: return "Co2+"
+    if "Co0" in key: return "Co0"
+    if "Ni2+" in key: return "Ni2+"
+    if "Ni3+" in key: return "Ni3+"
+    if "Ni0" in key: return "Ni0"
+    if "Cu2+" in key: return "Cu2+"
+    if "Cu1_0" in key: return "Cu+ / Cu0"
+    if "Zn2+" in key: return "Zn2+"
+    if "Zn0" in key: return "Zn0"
+    if "Zr4+" in key: return "Zr4+"
+    if "Zr0" in key: return "Zr0"
+    if "Ru0" in key: return "Ru0"
+    if "Ru4+" in key: return "Ru4+"
+    if "Pd0" in key: return "Pd0"
+    if "Pd2+" in key: return "Pd2+"
+    if "Ag0" in key: return "Ag0"
+    if "Ag1" in key: return "Ag+"
+    if "W6+" in key: return "W6+"
+    if "W4+" in key: return "W4+"
+    if "W0" in key: return "W0"
+    if "Pt0" in key: return "Pt0"
+    if "Pt2+" in key: return "Pt2+"
+    if "Pt4+" in key: return "Pt4+"
+    if "Au0" in key: return "Au0"
+    if "Au1" in key: return "Au+"
+    if "Au3" in key: return "Au3+"
+    if "Pb2+" in key: return "Pb2+"
+    if "Pb0" in key: return "Pb0"
+    if "Sn4+" in key: return "Sn4+"
+    if "Sn2+" in key: return "Sn2+"
+    if "Sn0" in key: return "Sn0"
+    if "Bi3+" in key: return "Bi3+"
+    if "Bi_suboxide" in key: return "Bi(3-x)+"
+    if "Bi0" in key: return "Bi0"
+    if "In3+" in key: return "In3+"
+    if "In_OH" in key: return "In-OH"
+    if "In0" in key: return "In0"
+    if "Sb3+" in key: return "Sb3+"
+    if "Sb5+" in key: return "Sb5+"
+    if "Sb0" in key: return "Sb0"
     if "Mo4" in key: return "Mo4+"
     if "Mo5" in key: return "Mo5+"
     if "Mo6" in key: return "Mo6+"
-
-    # 金体系
-    if "Au0" in key: return "Au0 (金属态)"
-    if "Au1" in key: return "Au+ (一价态)"
-    if "Au3" in key: return "Au3+ (三价态)"
-
-    # 铜体系
-    if "Cu2+" in key: return "Cu2+ (CuO / 氧化态)"
-    if "Cu1_0" in key: return "Cu+ / Cu0 (低价/金属态)"
-
-    # 铈体系 (按多重态合并为宏观化学价态)
-    if "Ce4+" in key: return "Ce4+ (CeO2 晶格态)"
-    if "Ce3+" in key: return "Ce3+ (氧缺陷/还原态)"
-
-    # 磷体系
-    if "PO4" in key: return "PO4 3- (正磷酸根)"
-    if "P2O7" in key: return "P2O7 4- (焦磷酸根)"
+    if "V3+" in key: return "V3+"
+    if "V4+" in key: return "V4+"
+    if "V5+" in key: return "V5+"
+    if "PO4" in key: return "PO4 3-"
+    if "P2O7" in key: return "P2O7 4-"
     if "P_2s" in key: return "P 2s"
-
-    # 氧体系
-    if "O_latt" in key: return "晶格氧 (O_latt)"
-    if "O_def" in key: return "缺陷氧 (O_def/OOH)"
-    if "O_ads" in key: return "吸附氧 (O_ads/H2O)"
-
-    # 碳体系
+    if "O_latt" in key: return "晶格氧"
+    if "O_def" in key: return "缺陷氧"
+    if "O_ads" in key: return "吸附氧"
+    if "F_metal" in key: return "LiF / 金属氟"
+    if "F_organic" in key: return "C-F (PVDF)"
+    if "Al3+" in key: return "Al3+"
+    if "Al0" in key: return "Al0"
     if "C_sp2" in key: return "sp2 C=C"
-    if "C_sp3" in key: return "sp3 C-C/C-H"
-    if "C_O" in key: return "C-O (醚/羟基)"
-    if "C_doub_O" in key: return "C=O (羰基)"
-    if "O_C_O" in key: return "O-C=O (羧基/酯)"
-    if "C_CO3" in key: return "CO3 2- / -CF2-"
-    if "C_sat" in key or "pi" in key: return "π-π* 卫星峰"
-
-    # 硼体系
-    if "B_oxide" in key: return "B2O3 / 硼酸盐"
-    if "B_BOC" in key: return "B-O-C (亚氧化态)"
-    if "B_BN" in key: return "B-N (氮化硼)"
-    if "B_BC" in key: return "B-C (碳化/掺杂)"
-    if "B0_metal" in key: return "B0 / 金属硼化物"
-
-    # 镥体系
-    if "Lu3+" in key: return "Lu3+ (晶格)"
-    if "Lu_surface" in key: return "Lu-OH (表面态)"
-    if "Lu0" in key: return "Lu0 (金属态)"
-
-    # 氯体系
-    if "Cl_inorganic" in key: return "Cl- (无机氯)"
-    if "Cl_organic" in key: return "C-Cl (有机氯)"
-    if "Cl_perchlorate" in key: return "ClO4- (高氯酸盐)"
-
-    # 铌体系
-    if "Nb5+" in key: return "Nb5+ (晶格)"
-    if "Nb4+" in key: return "Nb4+ (中间态)"
-    if "Nb2+" in key: return "Nb2+ (亚氧化物)"
-    if "Nb0" in key: return "Nb0 (金属态)"
-
-    # 氮体系
-    if "N_pyridinic" in key: return "Pyridinic N (吡啶氮)"
-    if "N_pyrrolic" in key: return "Pyrrolic N (吡咯氮)"
-    if "N_graphitic" in key: return "Graphitic N (石墨氮)"
-    if "N_oxide" in key: return "N-Oxide (氧化氮)"
-    if "N_nitrate" in key: return "NO3- (硝酸盐)"
-    if "N_metal" in key: return "Metal-N (金属氮)"
-
-    # 硫体系
-    if "S_sulfide" in key: return "S2- (硫化物)"
-    if "S_CS" in key: return "C-S / S-S (共价硫)"
-    if "S_sulfoxide" in key: return "C-SOx-C (亚砜/砜)"
-    if "S_sulfate" in key: return "SO4 2- (硫酸盐)"
-
-    # 硅体系
-    if "Si4+" in key: return "Si4+ (SiO2)"
-    if "Si0" in key: return "Si0 (金属态)"
-    if "Si_C" in key: return "Si-C (碳化物)"
-    if "Si_suboxide" in key: return "Six+ (亚氧化物)"
-    if "Si_2s" in key: return "Si 2s"
-
-    # 钪体系
-    if "Sc3+" in key: return "Sc3+ (晶格)"
-    if "Sc_surface" in key: return "Sc-OH (表面态)"
-    if "Sc0" in key: return "Sc0 (金属态)"
-
-    # 钇体系
-    if "Y3+" in key: return "Y3+ (晶格)"
-    if "Y_OH" in key: return "Y-OH (表面态)"
-    if "Y0" in key: return "Y0 (金属态)"
-
-    # 铟体系
-    if "In3+" in key: return "In3+ (晶格)"
-    if "In_OH" in key: return "In-OH (表面态)"
-    if "In0" in key: return "In0 (金属态)"
-
-    # 锑体系
-    if "Sb3+" in key: return "Sb3+"
-    if "Sb5+" in key: return "Sb5+"
-    if "Sb0" in key: return "Sb0 (金属态)"
-
-    # 铯 / 钆 体系
+    if "C_sp3" in key: return "sp3 C-C/H"
+    if "C_O" in key: return "C-O"
+    if "C_doub_O" in key: return "C=O"
+    if "O_C_O" in key: return "O-C=O"
+    if "C_CO3" in key: return "CO3 2-"
+    if "C_sat" in key or "pi" in key: return "π-π*"
+    if "N_pyridinic" in key: return "吡啶氮"
+    if "N_pyrrolic" in key: return "吡咯氮"
+    if "N_graphitic" in key: return "石墨氮"
+    if "N_oxide" in key: return "氧化氮"
+    if "S_sulfide" in key: return "S2-"
+    if "S_CS" in key: return "C-S / S-S"
+    if "S_sulfate" in key: return "SO4 2-"
+    if "Si4+" in key: return "Si4+"
+    if "Si0" in key: return "Si0"
+    if "B_oxide" in key: return "B2O3"
+    if "Cl_inorganic" in key: return "Cl-"
+    if "Cl_organic" in key: return "C-Cl"
+    if "Sc3+" in key: return "Sc3+"
+    if "Y3+" in key: return "Y3+"
     if "Cs" in key: return "Cs+"
-    if "Gd" in key: return "Gd3+"
 
-    # 默认回退：截取括号前的名称
     return name.split("(")[0].strip()
 
 
@@ -197,11 +228,6 @@ def get_clean_valence_name(key, name):
 # 2. 多元素原子摩尔比与各价态相对含量综合计算
 # ==============================================================================
 def calculate_valence_ratios(evaluated_components, fit_x, trapz_func):
-    """
-    综合定量计算函数：
-    1. 计算多元素之间的相对原子摩尔比 (Atomic Ratio & At.%)
-    2. 计算各元素内部价态/物种的相对百分比
-    """
     element_areas = {}
 
     for comp in evaluated_components:
@@ -228,7 +254,6 @@ def calculate_valence_ratios(evaluated_components, fit_x, trapz_func):
     report_lines = []
     valence_results = {}
 
-    # 模块 A: 跨元素相对原子比例与摩尔比计算
     elem_total_raw_areas = {}
     elem_atomic_amounts = {}
 
@@ -266,7 +291,6 @@ def calculate_valence_ratios(evaluated_components, fit_x, trapz_func):
         report_lines.append(f"\n【元素相对摩尔比 (Normalized to {first_elem})】: " + " : ".join(molar_ratio_parts))
         report_lines.append("-" * 72)
 
-    # 模块 B: 各元素内部价态相对含量占比
     report_lines.append("\n==== 元素内部价态 / 物种相对含量占比 (Intra-Element Valence Distribution) ====")
 
     for sym, states in element_areas.items():
