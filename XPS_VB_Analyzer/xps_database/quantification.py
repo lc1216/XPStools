@@ -22,14 +22,21 @@ DEFAULT_RSF = {
     "V": 6.370,      # V 2p
     "Mn": 9.170,     # Mn 2p
     "Fe": 10.820,    # Fe 2p
+    "Ni": 14.610,    # Ni 2p
     "Mo": 9.500,     # Mo 3d
     "Y": 5.740,      # Y 3d
     "Nb": 8.210,     # Nb 3d
     "In": 13.600,    # In 3d
+    "Sn": 15.800,    # Sn 3d
     "Sb": 18.000,    # Sb 3d
     "Cs": 23.000,    # Cs 3d
     "Gd": 28.000,    # Gd 3d (Gd 4d 约为 6.10)
     "Lu": 6.800,     # Lu 4d
+    "Bi": 9.130,     # Bi 4f (Al Ka 标准 Scofield 因子)
+    "Ce": 24.400,     # Ce 3d (Scofield RSF, Al Ka)
+    "Cu": 15.860,    # Cu 2p
+    "Au": 17.100,    # Au 4f
+    "Ca": 5.130,      # Ca 2p
 }
 
 
@@ -44,6 +51,27 @@ def get_clean_valence_name(key, name):
     if "Fe2+" in key: return "Fe2+"
     if "Fe3+" in key: return "Fe3+"
     if "Fe0" in key: return "Fe0"
+
+    # 钙体系
+    if "Ca_CO3" in key: return "CaCO3 (碳酸钙)"
+    if "Ca_oxide" in key: return "CaO / Ca-OH"
+    if "Ca_halide" in key: return "CaF2 / Ca-卤化物"
+    if "Ca0" in key: return "Ca0 (金属态)"
+
+    # 镍体系
+    if "Ni2+" in key: return "Ni2+"
+    if "Ni3+" in key: return "Ni3+"
+    if "Ni0" in key: return "Ni0"
+
+    # 锡体系 (标准 Sn 3d)
+    if "Sn4+" in key: return "Sn4+"
+    if "Sn2+" in key: return "Sn2+"
+    if "Sn0" in key: return "Sn0"
+
+    # 铋体系 (新增 Bi 4f 各价态分类)
+    if "Bi3+" in key: return "Bi3+"
+    if "Bi_suboxide" in key: return "Bi(3-x)+ (亚氧化态)"
+    if "Bi0" in key: return "Bi0"
 
     # 锰体系
     if "Mn2+" in key: return "Mn2+"
@@ -60,6 +88,19 @@ def get_clean_valence_name(key, name):
     if "Mo4" in key: return "Mo4+"
     if "Mo5" in key: return "Mo5+"
     if "Mo6" in key: return "Mo6+"
+
+    # 金体系
+    if "Au0" in key: return "Au0 (金属态)"
+    if "Au1" in key: return "Au+ (一价态)"
+    if "Au3" in key: return "Au3+ (三价态)"
+
+    # 铜体系
+    if "Cu2+" in key: return "Cu2+ (CuO / 氧化态)"
+    if "Cu1_0" in key: return "Cu+ / Cu0 (低价/金属态)"
+
+    # 铈体系 (按多重态合并为宏观化学价态)
+    if "Ce4+" in key: return "Ce4+ (CeO2 晶格态)"
+    if "Ce3+" in key: return "Ce3+ (氧缺陷/还原态)"
 
     # 磷体系
     if "PO4" in key: return "PO4 3- (正磷酸根)"
@@ -169,7 +210,6 @@ def calculate_valence_ratios(evaluated_components, fit_x, trapz_func):
         spec = comp["spec"]
         subpeaks = comp["subpeaks"]
 
-        # 计算当前物种下所有子峰的净积分面积之和
         comp_area = 0.0
         for sub_y, _, _, _, _ in subpeaks:
             area = float(abs(trapz_func(sub_y, fit_x)))
@@ -188,9 +228,7 @@ def calculate_valence_ratios(evaluated_components, fit_x, trapz_func):
     report_lines = []
     valence_results = {}
 
-    # --------------------------------------------------------------------------
-    # 模块 A: 跨元素相对原子比例与摩尔比计算 (仅当包含多个元素时或多元素联合分析时)
-    # --------------------------------------------------------------------------
+    # 模块 A: 跨元素相对原子比例与摩尔比计算
     elem_total_raw_areas = {}
     elem_atomic_amounts = {}
 
@@ -218,7 +256,6 @@ def calculate_valence_ratios(evaluated_components, fit_x, trapz_func):
             area_pct = (elem_total_raw_areas[sym] / max(total_raw_area, 1e-12)) * 100.0
             rsf = DEFAULT_RSF.get(sym, 1.000)
             
-            # 计算以第一元素为基准的相对摩尔比例
             ratio_to_base = elem_atomic_amounts[sym] / max(base_atomic_amount, 1e-12)
             molar_ratio_parts.append(f"{sym} ({ratio_to_base:.2f})")
 
@@ -229,9 +266,7 @@ def calculate_valence_ratios(evaluated_components, fit_x, trapz_func):
         report_lines.append(f"\n【元素相对摩尔比 (Normalized to {first_elem})】: " + " : ".join(molar_ratio_parts))
         report_lines.append("-" * 72)
 
-    # --------------------------------------------------------------------------
-    # 模块 B: 各元素内部价态 / 物种相对含量占比
-    # --------------------------------------------------------------------------
+    # 模块 B: 各元素内部价态相对含量占比
     report_lines.append("\n==== 元素内部价态 / 物种相对含量占比 (Intra-Element Valence Distribution) ====")
 
     for sym, states in element_areas.items():

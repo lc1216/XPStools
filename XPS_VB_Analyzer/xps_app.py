@@ -1,13 +1,7 @@
 """
-xps_app.py - XPS 多元素自动分峰分析系统 (主程序·模块全面解耦版)
-架构体系：
-1. 峰形库全面解耦至 xps_line_shapes.py
-2. 背景基线库全面解耦至 xps_backgrounds.py
-3. 数据导出与报告中心全面解耦至 xps_exporter.py
-4. 元素周期表窗体解耦至 periodic_table_dialog.py
+xps_app.py - XPS 多元素自动分峰分析系统 (包含 doublet_f f轨道算子支持)
 """
 import sys
-import io
 import numpy as np
 from scipy.optimize import curve_fit
 from PyQt6.QtWidgets import (
@@ -30,6 +24,7 @@ from periodic_table_dialog import PeriodicTableDialog
 from xps_line_shapes import AVAILABLE_LINE_SHAPES, DEFAULT_LINE_SHAPE_NAME, get_line_shape_func, symmetric_pseudo_voigt
 from xps_backgrounds import AVAILABLE_BACKGROUND_MODES, calculate_background
 from xps_exporter import export_fitting_results
+from xps_importer import get_supported_file_filters, import_datasets_from_file, import_datasets_from_clipboard
 
 # 绘图字体与负号兼容设置
 plt.rcParams['font.sans-serif'] = ['Microsoft YaHei', 'SimHei', 'PingFang SC', 'Source Han Sans CN', 'DejaVu Sans', 'Arial']
@@ -95,6 +90,17 @@ def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_ps
             (y2, "_3d3_2", col_edge, col_fill, pos + split)
         ], 4
 
+    elif spec_type == "doublet_f":
+        # 新增 f 轨道双峰算子 (Bi 4f: 面积比 3:4 = 0.75)
+        pos, h, fwhm, split = p[0], p[1], p[2], p[3]
+        h2 = h * 0.75
+        y1 = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
+        y2 = apply_boundary_taper(x, peak_func(x, pos + split, h2, fwhm))
+        return y1 + y2, [
+            (y1, "_4f7_2", col_edge, col_fill, pos),
+            (y2, "_4f5_2", col_edge, col_fill, pos + split)
+        ], 4
+
     elif spec_type in ("satellite_p", "satellite_p_fe"):
         pos, h, fwhm, split = p[0], p[1], p[2], p[3]
         ffac = ffac_default
@@ -136,22 +142,19 @@ def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_ps
 class XPSFitterApp(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("XPS 多元素自动分峰分析系统 (多模式背景·可拔插峰形库·全功能版)")
-        self.resize(1420, 930)
+        self.setWindowTitle("XPS 多元素自动分峰分析系统 (多模式背景·可拔插峰形库·全谱完整显示版)")
+        self.resize(1440, 930)
 
-        self.raw_x_original = None  # 存储未经平移的原始结合能 X 数据
-        self.raw_x = None           # 电荷校正后的结合能 X 数据
-        self.raw_y = None
-        self.raw_matrix = None
+        self.loaded_datasets = []    # 存储所有光谱数据集 [{"name": str, "x": np.ndarray, "y": np.ndarray}]
+        self.raw_x_original = None   # 原始结合能 X (float64)
+        self.raw_x = None            # 校正后结合能 X (float64)
+        self.raw_y = None            # 原始强度 Y (float64)
         self.fit_x = None
         self.fit_y = None
         self.fit_bg = None
         self.last_fit_context = None
         
-        # 默认初始选定 Fe 体系 8 峰推荐模型
-        self.active_selection = {
-            "Fe": ["Fe2+_main", "Fe2+_sat_doublet", "Fe3+_main", "Fe3+_mult"]
-        }
+        self.active_selection = {}
         self.dynamic_spinboxes = {}
         self.custom_bg_anchors = []
 
@@ -165,11 +168,12 @@ class XPSFitterApp(QMainWindow):
         # ====================== 左侧控制面板 ======================
         left_panel = QVBoxLayout()
 
-        # 第 1 步：数据加载、动态通道与电荷校正
+        # 第 1 步：数据加载、通道选择与电荷校正
         file_group = QGroupBox("1. 数据加载与电荷校正")
         file_layout = QVBoxLayout()
         btn_layout = QHBoxLayout()
-        self.btn_load = QPushButton("读取数据文件")
+        self.btn_load = QPushButton("读取数据 (.xlsx / .txt / .csv)")
+        self.btn_load.setStyleSheet("font-weight: bold;")
         self.btn_load.clicked.connect(self.load_file)
         self.btn_paste = QPushButton("粘贴剪贴板")
         self.btn_paste.clicked.connect(self.load_from_clipboard)
@@ -182,7 +186,6 @@ class XPSFitterApp(QMainWindow):
         self.combo_dataset.currentIndexChanged.connect(self.switch_dataset)
         file_layout.addWidget(self.combo_dataset)
 
-        # 电荷校正与 C 1s 定标控件
         charge_box = QHBoxLayout()
         lbl_charge = QLabel("电荷校正 ΔBE (eV):")
         lbl_charge.setStyleSheet("font-size: 12px; font-weight: bold; color: #b45309;")
@@ -206,7 +209,7 @@ class XPSFitterApp(QMainWindow):
         file_group.setLayout(file_layout)
         left_panel.addWidget(file_group)
 
-        # 第 2 步：元素周期表选择组分 (调用解耦后的 PeriodicTableDialog)
+        # 第 2 步：元素周期表选择组分
         elem_group = QGroupBox("2. 拟合元素与化学态选择")
         elem_layout = QVBoxLayout()
         self.btn_open_ptable = QPushButton("🔍 打开元素周期表选择拟合组分")
@@ -220,21 +223,27 @@ class XPSFitterApp(QMainWindow):
         region_group = QGroupBox("3. 区间、非弹性背景与峰形控制")
         region_layout = QFormLayout()
 
+        range_ctrl_layout = QHBoxLayout()
+        self.btn_full_range = QPushButton("🔍 显示完整全谱")
+        self.btn_full_range.setStyleSheet("font-size: 11px; font-weight: bold; padding: 3px 8px; background-color: #0284c7; color: white; border-radius: 3px;")
+        self.btn_full_range.clicked.connect(self.reset_to_full_range)
+        range_ctrl_layout.addWidget(self.btn_full_range)
+
         self.spin_range_min = QDoubleSpinBox()
         self.spin_range_min.setRange(0.0, 1500.0)
+        self.spin_range_min.setDecimals(2)
         self.spin_range_min.valueChanged.connect(self.update_region)
 
         self.spin_range_max = QDoubleSpinBox()
         self.spin_range_max.setRange(0.0, 1500.0)
+        self.spin_range_max.setDecimals(2)
         self.spin_range_max.valueChanged.connect(self.update_region)
 
-        # 峰形函数选择下拉框 (数据驱动于 xps_line_shapes.py)
         self.combo_line_shape = QComboBox()
         self.combo_line_shape.addItems(list(AVAILABLE_LINE_SHAPES.keys()))
         self.combo_line_shape.setCurrentText(DEFAULT_LINE_SHAPE_NAME)
         self.combo_line_shape.currentIndexChanged.connect(self.update_region)
 
-        # 背景模式选择下拉框 (数据驱动于 xps_backgrounds.py)
         self.combo_bg_mode = QComboBox()
         for k in sorted(AVAILABLE_BACKGROUND_MODES.keys()):
             self.combo_bg_mode.addItem(AVAILABLE_BACKGROUND_MODES[k][0])
@@ -246,7 +255,7 @@ class XPSFitterApp(QMainWindow):
         self.spin_bg_window.valueChanged.connect(self.update_region)
 
         self.spin_bg_offset = QDoubleSpinBox()
-        self.spin_bg_offset.setRange(-10000.0, 10000.0)
+        self.spin_bg_offset.setRange(-100000.0, 100000.0)
         self.spin_bg_offset.setSingleStep(10.0)
         self.spin_bg_offset.setValue(0.0)
         self.spin_bg_offset.valueChanged.connect(self.update_region)
@@ -268,6 +277,7 @@ class XPSFitterApp(QMainWindow):
         self.lbl_anchor_status = QLabel("模式: 自动寻找鞍点双阶梯非弹性散射")
         self.lbl_anchor_status.setStyleSheet("font-size: 11px; color: #0f766e; font-weight: bold;")
 
+        region_layout.addRow("区间快捷操作:", range_ctrl_layout)
         region_layout.addRow("Min BE (eV):", self.spin_range_min)
         region_layout.addRow("Max BE (eV):", self.spin_range_max)
         region_layout.addRow("分峰线型 (Line Shape):", self.combo_line_shape)
@@ -288,7 +298,7 @@ class XPSFitterApp(QMainWindow):
         self.param_scroll.setWidget(self.param_container)
         left_panel.addWidget(self.param_scroll)
 
-        # 第 5 步：执行运算与结果导出 (直接委托给 xps_exporter)
+        # 第 5 步：执行运算与结果导出
         fit_group = QGroupBox("5. 执行运算与结果导出")
         fit_layout = QVBoxLayout()
         
@@ -346,18 +356,118 @@ class XPSFitterApp(QMainWindow):
         self.rebuild_active_system()
 
     # ==========================================================================
+    # 状态控制与系统重建
+    # ==========================================================================
+    def rebuild_active_system(self):
+        if not self.active_selection:
+            self.banner_info.setStyleSheet("""
+                QLabel {
+                    background-color: #f8fafc;
+                    color: #0369a1;
+                    font-size: 12px;
+                    padding: 4px 12px;
+                    border: 1px solid #bae6fd;
+                    border-radius: 4px;
+                }
+            """)
+            self.banner_info.setText("<b>当前状态:</b> 未选择拟合元素组分（展示完整数据全谱）。请点击上方【打开元素周期表】选择分峰元素。")
+            self.btn_fit.setEnabled(False)
+            self.btn_fit.setToolTip("请先在上方打开元素周期表勾选拟合元素与化学态！")
+
+            self.dynamic_spinboxes.clear()
+            while self.param_layout.count():
+                item = self.param_layout.takeAt(0)
+                w = item.widget()
+                if w: w.deleteLater()
+
+            if self.raw_x is not None and len(self.raw_x) > 0:
+                self.reset_to_full_range()
+            else:
+                self.update_region()
+            return
+
+        self.banner_info.setStyleSheet("""
+            QLabel {
+                background-color: #f0fdf4;
+                color: #166534;
+                font-size: 12px;
+                padding: 4px 12px;
+                border: 1px solid #bbf7d0;
+                border-radius: 4px;
+            }
+        """)
+        self.btn_fit.setEnabled(True)
+        self.btn_fit.setToolTip("")
+
+        info_parts = []
+        min_list, max_list = [], []
+
+        for sym, keys in self.active_selection.items():
+            mod = ALL_ELEMENT_MODULES[sym]
+            names = [mod.SPECIES_DEFINITIONS[k]["name"] for k in keys if k in mod.SPECIES_DEFINITIONS]
+            info_parts.append(f"<b>【{sym}】</b> {', '.join(names)}")
+            d_min, d_max = mod.DEFAULT_RANGE
+            min_list.append(d_min)
+            max_list.append(d_max)
+
+        self.banner_info.setText("<b>当前分析组分与化学态:</b> " + " &nbsp;|&nbsp; ".join(info_parts))
+
+        if min_list and max_list:
+            self.spin_range_min.blockSignals(True)
+            self.spin_range_max.blockSignals(True)
+            self.spin_range_min.setValue(min(min_list))
+            self.spin_range_max.setValue(max(max_list))
+            self.spin_range_min.blockSignals(False)
+            self.spin_range_max.blockSignals(False)
+
+        self.dynamic_spinboxes.clear()
+        while self.param_layout.count():
+            item = self.param_layout.takeAt(0)
+            widget = item.widget()
+            if widget: widget.deleteLater()
+
+        for sym, keys in self.active_selection.items():
+            mod = ALL_ELEMENT_MODULES[sym]
+            for key in keys:
+                if key not in mod.SPECIES_DEFINITIONS: continue
+                spec = mod.SPECIES_DEFINITIONS[key]
+                grp = QGroupBox(f"{sym} - {spec['name']}")
+                form = QFormLayout()
+                for p in spec["params"]:
+                    sp = QDoubleSpinBox()
+                    sp.setRange(p["min"], p["max"])
+                    sp.setSingleStep(p["step"])
+                    sp.setValue(p["val"])
+                    form.addRow(p["label"], sp)
+                    self.dynamic_spinboxes[f"{sym}_{key}_{p['id']}"] = sp
+                grp.setLayout(form)
+                self.param_layout.addWidget(grp)
+
+        self.update_region()
+
+    def reset_to_full_range(self):
+        if self.raw_x is None or len(self.raw_x) == 0:
+            return
+        d_min = float(np.floor(np.min(self.raw_x)))
+        d_max = float(np.ceil(np.max(self.raw_x)))
+        self.spin_range_min.blockSignals(True)
+        self.spin_range_max.blockSignals(True)
+        self.spin_range_min.setValue(d_min)
+        self.spin_range_max.setValue(d_max)
+        self.spin_range_min.blockSignals(False)
+        self.spin_range_max.blockSignals(False)
+        self.update_region()
+
+    # ==========================================================================
     # 电荷校正交互逻辑
     # ==========================================================================
     def apply_charge_correction(self):
-        """实时执行电荷校正刚性平移: E_corr = E_raw - delta_E"""
-        if self.raw_x_original is None:
-            return
-        delta_e = self.spin_charge_shift.value()
+        if self.raw_x_original is None: return
+        delta_e = float(self.spin_charge_shift.value())
         self.raw_x = self.raw_x_original - delta_e
         self.update_region()
 
     def quick_c1s_calibration(self):
-        """一键 C 1s (284.80 eV) 快速输入定标"""
         val, ok = QInputDialog.getDouble(
             self, "C 1s 电荷校正定标", 
             "请输入该样品当前测得的 C 1s (sp3 C-C) 结合能峰位 (eV):", 
@@ -406,7 +516,7 @@ class XPSFitterApp(QMainWindow):
         if event.inaxes != self.ax or event.xdata is None or event.ydata is None:
             return
 
-        x_click, y_click = event.xdata, event.ydata
+        x_click, y_click = float(event.xdata), float(event.ydata)
 
         if event.button == 1:
             if self.fit_x is not None and len(self.fit_x) > 0:
@@ -414,7 +524,7 @@ class XPSFitterApp(QMainWindow):
                 x_anchor = float(self.fit_x[idx_nearest])
                 y_anchor = float(y_click)
             else:
-                x_anchor, y_anchor = float(x_click), float(y_click)
+                x_anchor, y_anchor = x_click, y_click
 
             self.custom_bg_anchors.append((x_anchor, y_anchor))
             self.custom_bg_anchors.sort(key=lambda pt: pt[0])
@@ -443,136 +553,87 @@ class XPSFitterApp(QMainWindow):
         dlg = PeriodicTableDialog(self.active_selection, self)
         if dlg.exec() == dlg.DialogCode.Accepted:
             res = dlg.get_result()
-            if not res:
-                QMessageBox.warning(self, "提示", "未选择任何元素组分，请重新选择！")
-                return
-            self.active_selection = res
+            self.active_selection = res if res else {}
             self.rebuild_active_system()
 
-    def rebuild_active_system(self):
-        info_parts = []
-        min_list, max_list = [], []
-
-        for sym, keys in self.active_selection.items():
-            mod = ALL_ELEMENT_MODULES[sym]
-            names = [mod.SPECIES_DEFINITIONS[k]["name"] for k in keys if k in mod.SPECIES_DEFINITIONS]
-            info_parts.append(f"<b>【{sym}】</b> {', '.join(names)}")
-            d_min, d_max = mod.DEFAULT_RANGE
-            min_list.append(d_min)
-            max_list.append(d_max)
-
-        self.banner_info.setText("<b>当前分析组分与化学态:</b> " + " &nbsp;|&nbsp; ".join(info_parts))
-
-        if min_list and max_list:
-            self.spin_range_min.blockSignals(True)
-            self.spin_range_max.blockSignals(True)
-            self.spin_range_min.setValue(min(min_list))
-            self.spin_range_max.setValue(max(max_list))
-            self.spin_range_min.blockSignals(False)
-            self.spin_range_max.blockSignals(False)
-
-        self.dynamic_spinboxes.clear()
-        while self.param_layout.count():
-            item = self.param_layout.takeAt(0)
-            widget = item.widget()
-            if widget:
-                widget.deleteLater()
-
-        for sym, keys in self.active_selection.items():
-            mod = ALL_ELEMENT_MODULES[sym]
-            for key in keys:
-                if key not in mod.SPECIES_DEFINITIONS: continue
-                spec = mod.SPECIES_DEFINITIONS[key]
-                grp = QGroupBox(f"{sym} - {spec['name']}")
-                form = QFormLayout()
-                for p in spec["params"]:
-                    sp = QDoubleSpinBox()
-                    sp.setRange(p["min"], p["max"])
-                    sp.setSingleStep(p["step"])
-                    sp.setValue(p["val"])
-                    form.addRow(p["label"], sp)
-                    self.dynamic_spinboxes[f"{sym}_{key}_{p['id']}"] = sp
-                grp.setLayout(form)
-                self.param_layout.addWidget(grp)
-
-        self.update_region()
-
-    def process_data_matrix(self, matrix):
-        if matrix.ndim == 1:
-            matrix = matrix.reshape(-1, 1)
-
-        n_cols = matrix.shape[1]
-        n_datasets = n_cols // 2
-
-        if n_datasets < 1:
-            QMessageBox.critical(self, "数据错误", "导入的数据矩阵列数少于2列，无法构成有效 [BE, Intensity] 谱图数据！")
+    # ==========================================================================
+    # 数据导入调度逻辑 (委托给 xps_importer.py 独立模块)
+    # ==========================================================================
+    def update_dataset_combobox(self):
+        if not self.loaded_datasets:
+            self.combo_dataset.blockSignals(True)
+            self.combo_dataset.clear()
+            self.combo_dataset.addItem("无可用数据")
+            self.combo_dataset.blockSignals(False)
             return
-
-        self.raw_matrix = matrix
 
         self.combo_dataset.blockSignals(True)
         self.combo_dataset.clear()
-        
-        for i in range(n_datasets):
-            col_x_idx = i * 2 + 1
-            col_y_idx = i * 2 + 2
-            letter = chr(65 + i) if i < 26 else f"{i+1}"
-            self.combo_dataset.addItem(f"数据集 {letter} (列{col_x_idx}, 列{col_y_idx})")
-
+        for idx, item in enumerate(self.loaded_datasets):
+            self.combo_dataset.addItem(f"{idx+1}. {item['name']}")
         self.combo_dataset.setCurrentIndex(0)
         self.combo_dataset.blockSignals(False)
         self.switch_dataset()
 
     def load_file(self):
-        file_path, _ = QFileDialog.getOpenFileName(self, "选择数据文件", "", "Text Files (*.txt *.dat *.csv);;All Files (*)")
-        if file_path:
-            try:
-                try:
-                    data = np.loadtxt(file_path)
-                except Exception:
-                    data = np.genfromtxt(file_path, delimiter=None)
-                self.process_data_matrix(data)
-            except Exception as e:
-                QMessageBox.critical(self, "读取错误", f"文件解析失败: {str(e)}")
+        filter_str = get_supported_file_filters()
+        file_path, _ = QFileDialog.getOpenFileName(self, "选择 XPS 数据文件", "", filter_str)
+        if not file_path: return
+
+        try:
+            datasets = import_datasets_from_file(file_path)
+            if not datasets:
+                QMessageBox.warning(self, "解析失败", "未能从该文件中解析出有效的光谱数据对！")
+                return
+            self.loaded_datasets = datasets
+            self.update_dataset_combobox()
+        except Exception as e:
+            QMessageBox.critical(self, "读取错误", f"文件解析发生异常:\n{str(e)}")
 
     def load_from_clipboard(self):
-        clipboard = QApplication.clipboard().text().strip()
-        if clipboard:
-            try:
-                try:
-                    data = np.loadtxt(io.StringIO(clipboard))
-                except Exception:
-                    data = np.genfromtxt(io.StringIO(clipboard), delimiter=None)
-                self.process_data_matrix(data)
-            except Exception as e:
-                QMessageBox.critical(self, "解析错误", f"剪贴板格式不正确: {str(e)}")
-
-    def switch_dataset(self):
-        if self.raw_matrix is None: return
-        idx = self.combo_dataset.currentIndex()
-        if idx < 0: return
-
-        col_x = idx * 2
-        col_y = idx * 2 + 1
-
-        if col_y >= self.raw_matrix.shape[1]: return
-
-        x_raw = self.raw_matrix[:, col_x]
-        y_raw = self.raw_matrix[:, col_y]
-
-        valid_mask = (~np.isnan(x_raw)) & (~np.isnan(y_raw))
-        if not np.any(valid_mask):
+        clipboard_text = QApplication.clipboard().text()
+        if not clipboard_text or not clipboard_text.strip():
+            QMessageBox.information(self, "提示", "当前系统剪贴板为空！")
             return
 
-        x = x_raw[valid_mask]
-        y = y_raw[valid_mask]
+        try:
+            datasets = import_datasets_from_clipboard(clipboard_text)
+            if not datasets:
+                QMessageBox.warning(self, "解析错误", "未能从剪贴板文本中识别出规整的 XPS 数据矩阵！")
+                return
+            self.loaded_datasets = datasets
+            self.update_dataset_combobox()
+        except Exception as e:
+            QMessageBox.critical(self, "解析错误", f"剪贴板解析异常:\n{str(e)}")
+
+    def switch_dataset(self):
+        if not self.loaded_datasets: return
+        idx = self.combo_dataset.currentIndex()
+        if idx < 0 or idx >= len(self.loaded_datasets): return
+
+        data_item = self.loaded_datasets[idx]
+        x = np.asarray(data_item["x"], dtype=np.float64)
+        y = np.asarray(data_item["y"], dtype=np.float64)
 
         sort_idx = np.argsort(x)[::-1]
         self.raw_x_original = x[sort_idx]
         self.raw_y = y[sort_idx]
 
-        delta_e = self.spin_charge_shift.value()
+        delta_e = float(self.spin_charge_shift.value())
         self.raw_x = self.raw_x_original - delta_e
+
+        d_min = float(np.floor(np.min(self.raw_x)))
+        d_max = float(np.ceil(np.max(self.raw_x)))
+        self.spin_range_min.setRange(min(0.0, d_min - 50.0), max(1500.0, d_max + 50.0))
+        self.spin_range_max.setRange(min(0.0, d_min - 50.0), max(1500.0, d_max + 50.0))
+
+        if not self.active_selection:
+            self.spin_range_min.blockSignals(True)
+            self.spin_range_max.blockSignals(True)
+            self.spin_range_min.setValue(d_min)
+            self.spin_range_max.setValue(d_max)
+            self.spin_range_min.blockSignals(False)
+            self.spin_range_max.blockSignals(False)
 
         self.custom_bg_anchors.clear()
         self.update_region()
@@ -581,24 +642,36 @@ class XPSFitterApp(QMainWindow):
         if self.raw_x is None: return
         min_be, max_be = self.spin_range_min.value(), self.spin_range_max.value()
         mask = (self.raw_x >= min_be) & (self.raw_x <= max_be)
-        self.fit_x, self.fit_y = self.raw_x[mask], self.raw_y[mask]
+        self.fit_x = np.asarray(self.raw_x[mask], dtype=np.float64)
+        self.fit_y = np.asarray(self.raw_y[mask], dtype=np.float64)
 
         if len(self.fit_x) > 5:
             win = self.spin_bg_window.value()
-            off = self.spin_bg_offset.value()
+            off = float(self.spin_bg_offset.value())
             bg_mode_idx = self.combo_bg_mode.currentIndex()
 
-            # 调用独立模块 xps_backgrounds.py 的统一调度函数
-            self.fit_bg = calculate_background(
-                bg_mode_idx, self.fit_x, self.fit_y,
-                window=win, bg_offset=off, anchors=self.custom_bg_anchors
-            )
+            try:
+                self.fit_bg = calculate_background(
+                    bg_mode_idx, self.fit_x, self.fit_y,
+                    window=win, bg_offset=off, anchors=self.custom_bg_anchors
+                )
+            except Exception:
+                self.fit_bg = np.linspace(self.fit_y[-1], self.fit_y[0], len(self.fit_y))
+
             self.plot_preview()
+        else:
+            self.ax.clear()
+            self.canvas.draw()
 
     def plot_preview(self):
         self.ax.clear()
-        self.ax.plot(self.fit_x, self.fit_y, color='#888888', linewidth=1.0, alpha=0.7, label='Raw Data')
-        self.ax.plot(self.fit_x, self.fit_bg, color='#f59e0b', linestyle='-', linewidth=2.0, label='Background')
+        is_full_spectrum = not bool(self.active_selection)
+        curve_color = '#0284c7' if is_full_spectrum else '#888888'
+        curve_label = 'Raw Data (Full Spectrum)' if is_full_spectrum else 'Raw Data'
+
+        self.ax.plot(self.fit_x, self.fit_y, color=curve_color, linewidth=1.2, alpha=0.85, label=curve_label)
+        if self.fit_bg is not None and len(self.fit_bg) == len(self.fit_x):
+            self.ax.plot(self.fit_x, self.fit_bg, color='#f59e0b', linestyle='--', linewidth=1.8, label='Background')
 
         if self.combo_bg_mode.currentIndex() == 2 and self.custom_bg_anchors:
             ax_x = [pt[0] for pt in self.custom_bg_anchors]
@@ -616,12 +689,16 @@ class XPSFitterApp(QMainWindow):
     # 通用动态拟合计算调度引擎
     # ==========================================================================
     def run_fit(self):
+        if not self.active_selection:
+            QMessageBox.warning(self, "提示", "当前未选择拟合元素！\n请先点击【打开元素周期表选择拟合组分】配置分析物种。")
+            return
+
         if self.fit_x is None or len(self.fit_x) < 10: return
 
         selected_shape_name = self.combo_line_shape.currentText()
         active_peak_func = get_line_shape_func(selected_shape_name)
 
-        y_net_raw = np.maximum(self.fit_y - self.fit_bg, 0)
+        y_net_raw = np.maximum(self.fit_y - self.fit_bg, 0.0)
         y_net = apply_boundary_taper(self.fit_x, y_net_raw)
         
         max_y = float(np.max(y_net))
@@ -664,7 +741,8 @@ class XPSFitterApp(QMainWindow):
                     bounds_lower.extend([sp_pos.minimum(), 0.0, sp_fwhm.minimum(), sp_split.minimum(), sp_ffac.minimum()])
                     bounds_upper.extend([sp_pos.maximum(), h_upper_limit, sp_fwhm.maximum(), sp_split.maximum(), sp_ffac.maximum()])
 
-                elif s_type in ("doublet_p_fe", "doublet_p_p", "doublet_d", "satellite_p", "satellite_p_fe"):
+                # 并入 doublet_f
+                elif s_type in ("doublet_p_fe", "doublet_p_p", "doublet_d", "doublet_f", "satellite_p", "satellite_p_fe"):
                     sp_split = self.dynamic_spinboxes[prefix + "split"]
                     split_val = np.clip(sp_split.value(), sp_split.minimum(), sp_split.maximum())
 
@@ -687,7 +765,7 @@ class XPSFitterApp(QMainWindow):
 
         def dynamic_composite_model(x_data, *params):
             idx = 0
-            y_model = np.zeros_like(x_data)
+            y_model = np.zeros_like(x_data, dtype=np.float64)
             for item in species_list:
                 y_sub, _, n_consumed = evaluate_atomic_component(
                     item["type"], x_data, params[idx:], item["spec"], peak_func=active_peak_func
@@ -710,7 +788,7 @@ class XPSFitterApp(QMainWindow):
             export_headers = ["Binding_Energy_eV", "Raw_Intensity", "Shirley_Background", "Total_Fit"]
             export_columns = [self.fit_x, self.fit_y, self.fit_bg]
 
-            y_total_net = np.zeros_like(self.fit_x)
+            y_total_net = np.zeros_like(self.fit_x, dtype=np.float64)
             report_sections = [
                 "===== XPS 自由组装分峰结果 =====",
                 f"• 当前使用线型: {selected_shape_name}",
@@ -804,7 +882,6 @@ class XPSFitterApp(QMainWindow):
             QMessageBox.critical(self, "拟合未收敛", f"优化未收敛，请检查数据或调整参数初值。\n错误详情: {str(e)}")
 
     def export_data(self):
-        """数据导出完全委托给 xps_exporter.py 处理"""
         if self.last_fit_context is None:
             QMessageBox.warning(self, "未拟合", "请先点击【开始高精度拟合】计算出结果后再导出数据！")
             return
