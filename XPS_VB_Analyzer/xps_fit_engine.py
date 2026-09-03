@@ -1,13 +1,8 @@
 """
-xps_fit_engine.py - XPS 多物种物理分峰与拟合优化算法引擎 (与 UI 完全解耦)
-职责：
-1. 单组件物理峰形求值器 (支持 singlet, doublet_p, doublet_d, doublet_f, 多重态卫星峰等)
-2. 约束边界与初值动态装配器
-3. 拟合优化算法调度中心 (支持 curve_fit 及后续可扩展的 LM/Nelder-Mead/贝叶斯等算法)
-4. 定量结果归并与导出矩阵组装
+xps_fit_engine.py - XPS 多物种物理分峰与拟合优化算法引擎 (支持全局启发式进化与残差评估)
 """
 import numpy as np
-from scipy.optimize import curve_fit
+from scipy.optimize import curve_fit, differential_evolution
 import matplotlib.patches as mpatches
 from matplotlib.lines import Line2D
 
@@ -122,9 +117,6 @@ def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_ps
 # 1. 拟合参数装配器
 # ==============================================================================
 def assemble_fit_parameters(active_selection, param_values_dict, max_y):
-    """
-    根据当前勾选物种与参数字典，装配初值向量 p0、物理约束边界 (bounds_lower, bounds_upper)
-    """
     species_list = []
     p0 = []
     bounds_lower = []
@@ -191,14 +183,10 @@ def assemble_fit_parameters(active_selection, param_values_dict, max_y):
 
 
 # ==============================================================================
-# 2. 拟合执行与结果组装总调度引擎 (算法扩展核心入口)
+# 2. 拟合执行与残差评估调度中心
 # ==============================================================================
 def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
                      line_shape_name, bg_mode_name, charge_shift=0.0, algorithm="curve_fit"):
-    """
-    拟合执行引擎接口:
-    支持无缝拔插替换或追加新的优化算法 (如 Levenberg-Marquardt, Nelder-Mead, 差分进化等)
-    """
     if fit_x is None or len(fit_x) < 10:
         raise ValueError("有效拟合点数过少 (至少需 10 个有效数据点)")
 
@@ -209,7 +197,6 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
     max_y = float(np.max(y_net))
 
     species_list, p0, bounds = assemble_fit_parameters(active_selection, param_values_dict, max_y)
-
     if not species_list:
         raise ValueError("当前未配置任何有效的拟合化学态")
 
@@ -224,14 +211,58 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
             idx += n_consumed
         return y_model
 
-    # 算法调度分发中心 (如果未来扩展算法，仅需在此处扩展 elif 即可)
-    if algorithm == "curve_fit":
-        popt, _ = curve_fit(dynamic_composite_model, fit_x, y_net, p0=p0, bounds=bounds, maxfev=15000)
-    else:
-        # 预留扩展: 其他数值优化算法分支
-        popt, _ = curve_fit(dynamic_composite_model, fit_x, y_net, p0=p0, bounds=bounds)
+    # ---------------- 启发式与局部算法调度 ----------------
+    bounds_lower, bounds_upper = bounds
+    popt = None
 
-    # ---------------- 结果解析与定量归并 ----------------
+    if algorithm == "differential_evolution":
+        # 全局差分进化启发式算法
+        de_bounds = list(zip(bounds_lower, bounds_upper))
+        def de_objective(p):
+            y_pred = dynamic_composite_model(fit_x, *p)
+            return np.sum((y_net - y_pred) ** 2)
+
+        de_res = differential_evolution(
+            de_objective, de_bounds, maxiter=45, popsize=8,
+            mutation=(0.5, 1.0), recombination=0.7, seed=42, polish=True
+        )
+        popt = de_res.x
+
+    elif algorithm == "hybrid_de_lm":
+        # 混合算法：全局启发式进化探索盆地 + 局部梯度精准精修
+        de_bounds = list(zip(bounds_lower, bounds_upper))
+        def de_objective(p):
+            y_pred = dynamic_composite_model(fit_x, *p)
+            return np.sum((y_net - y_pred) ** 2)
+
+        de_res = differential_evolution(
+            de_objective, de_bounds, maxiter=30, popsize=6,
+            mutation=(0.5, 1.0), recombination=0.7, seed=42, polish=False
+        )
+        popt_global = np.clip(de_res.x, bounds_lower, bounds_upper)
+        popt, _ = curve_fit(dynamic_composite_model, fit_x, y_net, p0=popt_global, bounds=bounds, maxfev=10000)
+
+    else:
+        # 默认：标准 Trust Region Reflective 局部优化
+        popt, _ = curve_fit(dynamic_composite_model, fit_x, y_net, p0=p0, bounds=bounds, maxfev=15000)
+
+    # ---------------- 统计残差与评价指标 ----------------
+    y_total_net = dynamic_composite_model(fit_x, *popt)
+    y_total = y_total_net + fit_bg
+    residuals = fit_y - y_total
+
+    # 拟合优度 R^2 计算
+    ss_res = np.sum(residuals ** 2)
+    ss_tot = np.sum((fit_y - np.mean(fit_y)) ** 2)
+    r_squared = 1.0 - (ss_res / max(ss_tot, 1e-12))
+
+    # 卡方与约化卡方 (Reduced Chi-Square, 泊松光子计数统计权)
+    weights = 1.0 / np.maximum(fit_y, 1.0)
+    chi_squared = np.sum(weights * (residuals ** 2))
+    dof = max(len(fit_x) - len(popt), 1)
+    red_chi_squared = chi_squared / dof
+
+    # ---------------- 组装报告与图层组件 ----------------
     trapz = get_trapz_func()
     peaks_plot = []
     legend_custom_handles = [
@@ -240,15 +271,14 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
         Line2D([0], [0], color='#0f766e', lw=2.0, label='Total Fit')
     ]
 
-    export_headers = ["Binding_Energy_eV", "Raw_Intensity", "Background", "Total_Fit"]
-    export_columns = [fit_x, fit_y, fit_bg]
+    export_headers = ["Binding_Energy_eV", "Raw_Intensity", "Background", "Total_Fit", "Residuals"]
+    export_columns = [fit_x, fit_y, fit_bg, y_total, residuals]
 
-    y_total_net = np.zeros_like(fit_x, dtype=np.float64)
     report_sections = [
         "===== XPS 物理分峰分析报告 =====",
-        f"• 拟合算法: {algorithm}",
-        f"• 分峰线型: {line_shape_name}",
-        f"• 背景模式: {bg_mode_name}"
+        f"• 优化算法: {algorithm}",
+        f"• 分峰线型: {line_shape_name} | 背景模式: {bg_mode_name}",
+        f"• 拟合优度 R² = {r_squared:.5f} | Reduced χ² = {red_chi_squared:.3f}"
     ]
     evaluated_components = []
 
@@ -261,7 +291,6 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
         y_comp, subpeaks, n_consumed = evaluate_atomic_component(
             s_type, fit_x, popt[idx:], spec, peak_func=active_peak_func
         )
-        y_total_net += y_comp
 
         evaluated_components.append({
             "sym": sym,
@@ -287,9 +316,6 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
 
         idx += n_consumed
 
-    y_total = y_total_net + fit_bg
-    export_columns.insert(3, y_total)
-
     _, quant_report = calculate_valence_ratios(evaluated_components, fit_x, trapz)
     report_sections.append(quant_report)
     full_report_text = "\n".join(report_sections)
@@ -299,6 +325,9 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
         "y_raw": fit_y,
         "y_bg": fit_bg,
         "y_total": y_total,
+        "residuals": residuals,
+        "r_squared": r_squared,
+        "red_chi_squared": red_chi_squared,
         "charge_shift": charge_shift,
         "line_shape": line_shape_name,
         "bg_mode": bg_mode_name,
@@ -313,6 +342,9 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
 
     return {
         "y_total": y_total,
+        "residuals": residuals,
+        "r_squared": r_squared,
+        "red_chi_squared": red_chi_squared,
         "peaks_plot": peaks_plot,
         "legend_handles": legend_custom_handles,
         "report_text": full_report_text,

@@ -1,10 +1,8 @@
 """
 xps_app.py - XPS 多元素自动分峰分析系统 (中枢调度控制器)
-说明：
-- 拟合算法与数学物理约束已解耦至 xps_fit_engine.py
-- 界面控件创建、样式及渲染已解耦至 xps_ui_panel.py
 """
 import sys
+import json
 import numpy as np
 from PyQt6.QtWidgets import QApplication, QMainWindow, QFileDialog, QMessageBox, QInputDialog
 
@@ -14,18 +12,17 @@ from xps_exporter import export_fitting_results
 from xps_importer import get_supported_file_filters, import_datasets_from_file, import_datasets_from_clipboard
 from xps_database import ALL_ELEMENT_MODULES
 
-# 引入解耦后的计算引擎与视图面板
 from xps_fit_engine import execute_xps_fit
 from xps_ui_panel import XPSMainPanel
+from auger_dialog import AugerParameterDialog
 
 
 class XPSFitterApp(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("XPS 多元素自动分峰分析系统 (引擎-界面解耦架构版)")
+        self.setWindowTitle("XPS 多元素自动分峰分析系统 (工程方案存取·交互拖拽调峰·俄歇参数版)")
         self.resize(1440, 930)
 
-        # 全局物理数据状态
         self.loaded_datasets = []
         self.raw_x_original = None
         self.raw_x = None
@@ -38,24 +35,29 @@ class XPSFitterApp(QMainWindow):
         self.active_selection = {}
         self.custom_bg_anchors = []
 
-        # 挂载独立 UI 面板
         self.ui = XPSMainPanel(self)
         self.setCentralWidget(self.ui)
 
-        # 绑定信号槽
         self.bind_events()
         self.rebuild_active_system()
 
     def bind_events(self):
-        """统一管理界面交互与业务事件绑定"""
+        # 数据加载与工程存取
         self.ui.btn_load.clicked.connect(self.load_file)
         self.ui.btn_paste.clicked.connect(self.load_from_clipboard)
+        self.ui.btn_save_session.clicked.connect(self.save_fitting_session)
+        self.ui.btn_load_session.clicked.connect(self.load_fitting_session)
+
         self.ui.combo_dataset.currentIndexChanged.connect(self.switch_dataset)
         self.ui.spin_charge_shift.valueChanged.connect(self.apply_charge_correction)
         self.ui.btn_c1s_calib.clicked.connect(self.quick_c1s_calibration)
         self.ui.btn_open_ptable.clicked.connect(self.open_periodic_table)
 
+        # 区间与图上交互
         self.ui.btn_full_range.clicked.connect(self.reset_to_full_range)
+        self.ui.btn_toggle_drag.toggled.connect(lambda: self.update_region())
+        self.ui.peak_param_dragged.connect(self.on_peak_dragged)
+
         self.ui.spin_range_min.valueChanged.connect(self.update_region)
         self.ui.spin_range_max.valueChanged.connect(self.update_region)
         self.ui.combo_line_shape.currentIndexChanged.connect(self.update_region)
@@ -67,8 +69,91 @@ class XPSFitterApp(QMainWindow):
         self.ui.btn_clear_anchors.clicked.connect(self.clear_bg_anchors)
         self.ui.canvas.mpl_connect('button_press_event', self.on_canvas_click)
 
+        # 运算、导出与俄歇计算器
         self.ui.btn_fit.clicked.connect(self.run_fit)
         self.ui.btn_export.clicked.connect(self.export_data)
+        self.ui.btn_auger_calc.clicked.connect(self.open_auger_calculator)
+
+    # ==========================================================================
+    # 拟合方案工程保存与恢复 (JSON Session Engine)
+    # ==========================================================================
+    def save_fitting_session(self):
+        if not self.active_selection:
+            QMessageBox.information(self, "提示", "当前未配置任何拟合元素或化学态！")
+            return
+
+        file_path, _ = QFileDialog.getSaveFileName(self, "保存拟合方案", "xps_session.json", "XPS 拟合方案 (*.json)")
+        if not file_path: return
+
+        session_data = {
+            "version": "2.0",
+            "active_selection": self.active_selection,
+            "param_values": self.ui.get_parameter_values(),
+            "range_min": float(self.ui.spin_range_min.value()),
+            "range_max": float(self.ui.spin_range_max.value()),
+            "charge_shift": float(self.ui.spin_charge_shift.value()),
+            "line_shape": self.ui.combo_line_shape.currentText(),
+            "bg_mode_idx": int(self.ui.combo_bg_mode.currentIndex()),
+            "bg_window": int(self.ui.spin_bg_window.value()),
+            "bg_offset": float(self.ui.spin_bg_offset.value()),
+            "custom_bg_anchors": self.custom_bg_anchors
+        }
+
+        try:
+            with open(file_path, 'w', encoding='utf-8') as f:
+                json.dump(session_data, f, ensure_ascii=False, indent=2)
+            QMessageBox.information(self, "保存成功", "XPS 拟合方案已成功存档！")
+        except Exception as e:
+            QMessageBox.critical(self, "保存失败", f"导出方案文件发生异常:\n{str(e)}")
+
+    def load_fitting_session(self):
+        file_path, _ = QFileDialog.getOpenFileName(self, "读取拟合方案", "", "XPS 拟合方案 (*.json)")
+        if not file_path: return
+
+        try:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                s = json.load(f)
+
+            # 恢复所选元素体系与参数卡片
+            self.active_selection = s.get("active_selection", {})
+            self.rebuild_active_system()
+
+            # 恢复参数值与区间背景
+            self.ui.set_parameter_values(s.get("param_values", {}))
+
+            self.ui.spin_range_min.setValue(s.get("range_min", self.ui.spin_range_min.value()))
+            self.ui.spin_range_max.setValue(s.get("range_max", self.ui.spin_range_max.value()))
+            self.ui.spin_charge_shift.setValue(s.get("charge_shift", 0.0))
+
+            idx_shape = self.ui.combo_line_shape.findText(s.get("line_shape", ""))
+            if idx_shape >= 0: self.ui.combo_line_shape.setCurrentIndex(idx_shape)
+
+            self.ui.combo_bg_mode.setCurrentIndex(s.get("bg_mode_idx", 0))
+            self.ui.spin_bg_window.setValue(s.get("bg_window", 7))
+            self.ui.spin_bg_offset.setValue(s.get("bg_offset", 0.0))
+            self.custom_bg_anchors = [tuple(p) for p in s.get("custom_bg_anchors", [])]
+
+            self.update_region()
+            QMessageBox.information(self, "加载成功", "拟合方案已完整还原至当前工作区！")
+        except Exception as e:
+            QMessageBox.critical(self, "加载失败", f"方案文件解析异常:\n{str(e)}")
+
+    # ==========================================================================
+    # 俄歇参数计算器调度
+    # ==========================================================================
+    def open_auger_calculator(self):
+        # 优先提取当前拟合第一主峰结合能初值
+        cand_be = None
+        for k, sp in self.ui.dynamic_spinboxes.items():
+            if k.endswith("_pos"):
+                cand_be = sp.value()
+                break
+
+        dlg = AugerParameterDialog(current_be=cand_be, parent=self)
+        dlg.exec()
+
+    def on_peak_dragged(self, param_id, new_val):
+        self.update_region()
 
     # ==========================================================================
     # 状态更新与能区调度
@@ -92,8 +177,7 @@ class XPSFitterApp(QMainWindow):
         info_parts, min_list, max_list = [], [], []
         for sym, keys in self.active_selection.items():
             mod = ALL_ELEMENT_MODULES.get(sym)
-            if not mod:
-                continue
+            if not mod: continue
             names = [mod.SPECIES_DEFINITIONS[k]["name"] for k in keys if k in mod.SPECIES_DEFINITIONS]
             info_parts.append(f"<b>【{sym}】</b> {', '.join(names)}")
             d_min, d_max = mod.DEFAULT_RANGE
@@ -114,8 +198,7 @@ class XPSFitterApp(QMainWindow):
         self.update_region()
 
     def reset_to_full_range(self):
-        if self.raw_x is None or len(self.raw_x) == 0:
-            return
+        if self.raw_x is None or len(self.raw_x) == 0: return
         d_min = float(np.floor(np.min(self.raw_x)))
         d_max = float(np.ceil(np.max(self.raw_x)))
         self.ui.spin_range_min.blockSignals(True)
@@ -127,25 +210,20 @@ class XPSFitterApp(QMainWindow):
         self.update_region()
 
     def apply_charge_correction(self):
-        if self.raw_x_original is None:
-            return
+        if self.raw_x_original is None: return
         delta_e = float(self.ui.spin_charge_shift.value())
         self.raw_x = self.raw_x_original - delta_e
         self.update_region()
 
     def quick_c1s_calibration(self):
         val, ok = QInputDialog.getDouble(
-            self, "C 1s 电荷校正定标",
-            "请输入该样品当前测得的 C 1s (sp3 C-C) 结合能峰位 (eV):",
+            self, "C 1s 电荷校正定标", "请输入该样品测得的 C 1s (sp3 C-C) 结合能 (eV):",
             284.80, 250.0, 320.0, 2
         )
         if ok:
             delta_e = val - 284.80
             self.ui.spin_charge_shift.setValue(delta_e)
 
-    # ==========================================================================
-    # 数据加载与切片
-    # ==========================================================================
     def update_dataset_combobox(self):
         if not self.loaded_datasets:
             self.ui.combo_dataset.blockSignals(True)
@@ -165,8 +243,7 @@ class XPSFitterApp(QMainWindow):
     def load_file(self):
         filter_str = get_supported_file_filters()
         file_path, _ = QFileDialog.getOpenFileName(self, "选择 XPS 数据文件", "", filter_str)
-        if not file_path:
-            return
+        if not file_path: return
 
         try:
             datasets = import_datasets_from_file(file_path)
@@ -176,7 +253,7 @@ class XPSFitterApp(QMainWindow):
             self.loaded_datasets = datasets
             self.update_dataset_combobox()
         except Exception as e:
-            QMessageBox.critical(self, "读取错误", f"文件解析发生异常:\n{str(e)}")
+            QMessageBox.critical(self, "读取错误", f"文件解析异常:\n{str(e)}")
 
     def load_from_clipboard(self):
         clipboard_text = QApplication.clipboard().text()
@@ -195,11 +272,9 @@ class XPSFitterApp(QMainWindow):
             QMessageBox.critical(self, "解析错误", f"剪贴板解析异常:\n{str(e)}")
 
     def switch_dataset(self):
-        if not self.loaded_datasets:
-            return
+        if not self.loaded_datasets: return
         idx = self.ui.combo_dataset.currentIndex()
-        if idx < 0 or idx >= len(self.loaded_datasets):
-            return
+        if idx < 0 or idx >= len(self.loaded_datasets): return
 
         data_item = self.loaded_datasets[idx]
         x = np.asarray(data_item["x"], dtype=np.float64)
@@ -217,20 +292,16 @@ class XPSFitterApp(QMainWindow):
         self.ui.spin_range_min.setRange(min(0.0, d_min - 50.0), max(1500.0, d_max + 50.0))
         self.ui.spin_range_max.setRange(min(0.0, d_min - 50.0), max(1500.0, d_max + 50.0))
 
-        if not self.active_selection:
-            self.ui.spin_range_min.blockSignals(True)
-            self.ui.spin_range_max.blockSignals(True)
-            self.ui.spin_range_min.setValue(d_min)
-            self.ui.spin_range_max.setValue(d_max)
-            self.ui.spin_range_min.blockSignals(False)
-            self.ui.spin_range_max.blockSignals(False)
+        cur_min = self.ui.spin_range_min.value()
+        cur_max = self.ui.spin_range_max.value()
+        if (not self.active_selection) or (d_min > cur_max or d_max < cur_min):
+            self.reset_to_full_range()
 
         self.custom_bg_anchors.clear()
         self.update_region()
 
     def update_region(self):
-        if self.raw_x is None:
-            return
+        if self.raw_x is None: return
         min_be, max_be = self.ui.spin_range_min.value(), self.ui.spin_range_max.value()
         mask = (self.raw_x >= min_be) & (self.raw_x <= max_be)
         self.fit_x = np.asarray(self.raw_x[mask], dtype=np.float64)
@@ -253,12 +324,10 @@ class XPSFitterApp(QMainWindow):
             show_anc = (bg_mode_idx == 2 and self.custom_bg_anchors)
             self.ui.render_preview(self.fit_x, self.fit_y, self.fit_bg, self.custom_bg_anchors, is_full, show_anc)
         else:
-            self.ui.ax.clear()
+            self.ui.ax_main.clear()
+            self.ui.ax_res.clear()
             self.ui.canvas.draw()
 
-    # ==========================================================================
-    # 背景与锚点交互
-    # ==========================================================================
     def on_bg_mode_changed(self, index):
         if index == 2:
             self.ui.btn_pick_anchor.setEnabled(True)
@@ -284,7 +353,7 @@ class XPSFitterApp(QMainWindow):
     def on_pick_mode_toggled(self, checked):
         if checked:
             self.ui.btn_pick_anchor.setStyleSheet("background-color: #ea580c; color: white; font-weight: bold; font-size: 11px; padding: 4px;")
-            self.ui.btn_pick_anchor.setText("🔴 点选模式中 (图上左键点击)")
+            self.ui.btn_pick_anchor.setText("🔴 点选模式中 (主图左键点击)")
         else:
             self.ui.btn_pick_anchor.setStyleSheet("font-size: 11px; padding: 4px;")
             self.ui.btn_pick_anchor.setText("🖱 开启图上点选")
@@ -292,7 +361,7 @@ class XPSFitterApp(QMainWindow):
     def on_canvas_click(self, event):
         if self.ui.combo_bg_mode.currentIndex() != 2 or not self.ui.btn_pick_anchor.isChecked():
             return
-        if event.inaxes != self.ui.ax or event.xdata is None or event.ydata is None:
+        if event.inaxes != self.ui.ax_main or event.xdata is None or event.ydata is None:
             return
 
         x_click, y_click = float(event.xdata), float(event.ydata)
@@ -335,46 +404,40 @@ class XPSFitterApp(QMainWindow):
             self.active_selection = res if res else {}
             self.rebuild_active_system()
 
-    # ==========================================================================
-    # 核心拟合执行调度 (完全委托至 xps_fit_engine)
-    # ==========================================================================
     def run_fit(self):
         if not self.active_selection:
             QMessageBox.warning(self, "提示", "当前未选择拟合元素！\n请先点击【打开元素周期表选择拟合组分】配置分析物种。")
             return
 
-        if self.fit_x is None or len(self.fit_x) < 10:
-            return
+        if self.fit_x is None or len(self.fit_x) < 10: return
 
         try:
-            # 1. 从 UI 面板提取当前设置
             selected_shape = self.ui.combo_line_shape.currentText()
             bg_mode_text = self.ui.combo_bg_mode.currentText()
             param_vals = self.ui.get_parameter_values()
             shift = self.ui.spin_charge_shift.value()
+            selected_algo = self.ui.combo_algorithm.currentData()
 
-            # 2. 委托给拟合引擎进行优化运算
             res = execute_xps_fit(
                 self.fit_x, self.fit_y, self.fit_bg,
                 self.active_selection, param_vals,
                 line_shape_name=selected_shape,
                 bg_mode_name=bg_mode_text,
                 charge_shift=shift,
-                algorithm="curve_fit"
+                algorithm=selected_algo
             )
 
-            # 3. 存储物理上下文用于后续导出
             self.last_fit_context = res["fit_context"]
 
-            # 4. 委托 UI 面板刷新图谱渲染与文本报告
             self.ui.render_fit_results(
                 self.fit_x, self.fit_y, self.fit_bg,
-                res["y_total"], res["peaks_plot"], res["legend_handles"]
+                res["y_total"], res["peaks_plot"], res["legend_handles"],
+                res["residuals"], res["r_squared"], res["red_chi_squared"]
             )
             self.ui.result_text.setText(res["report_text"])
 
         except Exception as e:
-            QMessageBox.critical(self, "拟合未收敛", f"优化未收敛，请检查数据或调整参数初值。\n错误详情: {str(e)}")
+            QMessageBox.critical(self, "拟合未收敛", f"优化未收敛，请调整参数初值或切换算法引擎。\n错误详情: {str(e)}")
 
     def export_data(self):
         if self.last_fit_context is None:
