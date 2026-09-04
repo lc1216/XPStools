@@ -1,5 +1,5 @@
 """
-xps_importer.py - XPS 光电子能谱多源数据导入与多通道解析引擎
+xps_importer.py - XPS 光电子能谱多源数据导入与多通道解析引擎 (稳定发行版)
 支持格式：
 1. 单文件多通道并列数据 (如 2N 列: X1, Y1, X2, Y2... 或 1+N 列: X, Y1, Y2...)
 2. 仪器导出带元数据文本 (.txt / .dat / .csv / 剪贴板)，如 Kratos / Thermo / PHI
@@ -66,7 +66,7 @@ def split_matrix_to_datasets(matrix, base_name="数据", col_names=None):
         ds = validate_and_clean_dataset(base_name, matrix[:, 0], matrix[:, 1])
         return [ds] if ds else []
 
-    # 判定是否为成对并列模式 (X1, Y1, X2, Y2, X3, Y3...)
+    # 判定是否为 (X1, Y1, X2, Y2...) 成对并列模式
     is_pairwise = False
     if n_cols >= 4 and n_cols % 2 == 0:
         col0 = matrix[:, 0]
@@ -157,27 +157,29 @@ def parse_instrument_text_stream(text_stream, default_source_name="文本数据"
         line_lower = line_strip.lower()
 
         # 1. 捕获多数据块标签行 (如 "Dataset Bi 4f:5(BC-18-04-2018)")
-        if line_lower.startswith("dataset"):
+        if line_lower.startswith(("dataset", "region", "[region", "block", "spectrum:")):
             if data_rows:
                 datasets.extend(commit_current_block(current_dataset_name, current_headers, data_rows))
                 data_rows = []
                 current_headers = None
 
-            parts = line_strip.split(":", 1)
-            if len(parts) > 1:
-                current_dataset_name = parts[0].replace("Dataset", "").strip() + " " + parts[1].strip()
+            if ":" in line_strip:
+                parts = line_strip.split(":", 1)
+                prefix = parts[0].replace("[", "").replace("]", "").replace("Dataset", "").strip()
+                suffix = parts[1].replace("[", "").replace("]", "").strip()
+                current_dataset_name = f"{prefix} {suffix}".strip() if prefix else suffix
             else:
-                current_dataset_name = line_strip
+                current_dataset_name = line_strip.replace("[", "").replace("]", "").strip()
             continue
 
         # 2. 捕获表头列名行 (包含 binding energy / be / 结合能)
-        if any(k in line_lower for k in ["binding energy", "b.e.", "结合能", "binding", "kinetic energy"]):
+        if any(k in line_lower for k in ["binding energy", "b.e.", "结合能", "binding", "kinetic energy", "be (ev)"]):
             delimiter = '\t' if '\t' in line_strip else (',' if ',' in line_strip else None)
             current_headers = [h.strip() for h in line_strip.split(delimiter) if h.strip()]
             continue
 
         # 3. 忽略仪器非数值元数据
-        if any(meta in line_lower for meta in ["dwell time", "sweeps", "scan", "transmission", "cycle", "experiment"]):
+        if any(meta in line_lower for meta in ["dwell time", "sweeps", "scan", "transmission", "cycle", "experiment", "source", "analyser"]):
             tokens = line_strip.split()
             try:
                 [float(tok) for tok in tokens]
@@ -323,7 +325,7 @@ def parse_excel_file(file_path):
 
 
 # ==============================================================================
-# 5. 外部调用接口
+# 5. 外部调用接口 (干净的文本与 Excel 双轨分流)
 # ==============================================================================
 SUPPORTED_FILE_FILTER = (
     "所有支持格式 (*.xlsx *.xls *.txt *.dat *.csv);;"
@@ -339,9 +341,12 @@ def import_datasets_from_file(file_path):
     if not os.path.exists(file_path):
         raise FileNotFoundError(f"文件不存在: {file_path}")
     ext = os.path.splitext(file_path)[1].lower()
+
+    # 1. Excel 工作簿专有流
     if ext in ['.xlsx', '.xls']:
         return parse_excel_file(file_path)
 
+    # 2. 文本类格式 (.txt, .dat, .csv 等) 专有流
     content = None
     for enc in ['utf-8', 'gbk', 'latin1', 'utf-16']:
         try:

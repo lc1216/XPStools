@@ -1,5 +1,5 @@
 """
-xps_ui_panel.py - XPS 视图与 UI 交互面板组件 (支持图上拖拽调峰·拟合方案存取·残差实时图谱)
+xps_ui_panel.py - XPS 视图与 UI 交互面板组件 (消除 tight_layout 警告·固定边距稳定排版)
 """
 import numpy as np
 from PyQt6.QtWidgets import (
@@ -318,7 +318,6 @@ class XPSMainPanel(QWidget):
             pos_val = float(sp_pos.value())
             fwhm_val = float(self.dynamic_spinboxes[fwhm_key].value()) if fwhm_key in self.dynamic_spinboxes else 1.20
 
-            # 对应强度高度估算
             y_handle = y_max * 0.75
 
             # 1. 峰位中心句柄 (圆形，拖动改变 pos)
@@ -360,9 +359,7 @@ class XPSMainPanel(QWidget):
         if event.button != 1 or event.xdata is None or event.ydata is None:
             return
 
-        x_c, y_c = float(event.xdata), float(event.ydata)
-        
-        # 寻找距离最近的手柄 (容差判定)
+        x_c = float(event.xdata)
         x_span = abs(self.ax_main.get_xlim()[0] - self.ax_main.get_xlim()[1])
         tol_x = x_span * 0.025
 
@@ -399,7 +396,7 @@ class XPSMainPanel(QWidget):
         self.active_drag_target = None
 
     # ==========================================================================
-    # 渲染接口
+    # 渲染接口 (使用 subplots_adjust 替代 tight_layout 消除警告)
     # ==========================================================================
     def render_preview(self, fit_x, fit_y, fit_bg, custom_anchors, is_full_spectrum, show_anchors=False):
         self.ax_main.clear()
@@ -439,7 +436,7 @@ class XPSMainPanel(QWidget):
         for spine in list(self.ax_main.spines.values()) + list(self.ax_res.spines.values()):
             spine.set_linewidth(1.3)
 
-        self.figure.tight_layout()
+        self.figure.subplots_adjust(left=0.10, right=0.96, top=0.96, bottom=0.10, hspace=0.08)
         self.canvas.draw()
 
     def render_fit_results(self, fit_x, fit_y, fit_bg, y_total, peaks_plot, legend_handles,
@@ -489,7 +486,7 @@ class XPSMainPanel(QWidget):
         for spine in list(self.ax_main.spines.values()) + list(self.ax_res.spines.values()):
             spine.set_linewidth(1.3)
 
-        self.figure.tight_layout()
+        self.figure.subplots_adjust(left=0.10, right=0.96, top=0.96, bottom=0.10, hspace=0.08)
         self.canvas.draw()
 
     def set_banner(self, text, is_active=True):

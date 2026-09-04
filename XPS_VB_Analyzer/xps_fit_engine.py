@@ -1,5 +1,5 @@
 """
-xps_fit_engine.py - XPS 多物种物理分峰与拟合优化算法引擎 (支持全局启发式进化与残差评估)
+xps_fit_engine.py - XPS 多物种物理分峰与拟合优化算法引擎 (支持重元素 Coster-Kronig 展宽、全局启发式进化与残差评估)
 """
 import numpy as np
 from scipy.optimize import curve_fit, differential_evolution
@@ -11,7 +11,7 @@ from xps_line_shapes import get_line_shape_func, symmetric_pseudo_voigt
 
 
 # ==============================================================================
-# 0. 原子级分峰物理求值器
+# 0. 原子级分峰物理求值器 (支持重元素 Coster-Kronig 展宽算子)
 # ==============================================================================
 def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_pseudo_voigt):
     """
@@ -58,11 +58,14 @@ def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_ps
             (y2, "_2p1_2", col_edge, col_fill, pos + split)
         ], 4
 
-    elif spec_type == "doublet_d":
+    # 升级：通用 d 轨道与支持 Coster-Kronig 寿命展宽的重元素 d 轨道 (如 Cs 3d)
+    elif spec_type in ("doublet_d", "doublet_d_cs"):
         pos, h, fwhm, split = p[0], p[1], p[2], p[3]
-        h2 = h * 0.6667
+        ffac = spec_info.get("ck_broadening", 1.0)
+        r_b = spec_info.get("branching_ratio", 0.6667)
+        h2 = h * (r_b / max(ffac, 1e-4))
         y1 = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
-        y2 = apply_boundary_taper(x, peak_func(x, pos + split, h2, fwhm))
+        y2 = apply_boundary_taper(x, peak_func(x, pos + split, h2, fwhm * ffac))
         return y1 + y2, [
             (y1, "_3d5_2", col_edge, col_fill, pos),
             (y2, "_3d3_2", col_edge, col_fill, pos + split)
@@ -158,7 +161,8 @@ def assemble_fit_parameters(active_selection, param_values_dict, max_y):
                 bounds_lower.extend([pos_cfg["min"], 0.0, fwhm_cfg["min"], split_cfg["min"], ffac_cfg["min"]])
                 bounds_upper.extend([pos_cfg["max"], h_upper_limit, fwhm_cfg["max"], split_cfg["max"], ffac_cfg["max"]])
 
-            elif s_type in ("doublet_p_fe", "doublet_p_p", "doublet_d", "doublet_f", "satellite_p", "satellite_p_fe"):
+            # 兼容 doublet_d_cs 算子
+            elif s_type in ("doublet_p_fe", "doublet_p_p", "doublet_d", "doublet_d_cs", "doublet_f", "satellite_p", "satellite_p_fe"):
                 split_cfg = next((p for p in spec["params"] if p["id"] == "split"), None)
                 split_val = param_values_dict.get(prefix + "split", split_cfg["val"])
 
@@ -216,7 +220,6 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
     popt = None
 
     if algorithm == "differential_evolution":
-        # 全局差分进化启发式算法
         de_bounds = list(zip(bounds_lower, bounds_upper))
         def de_objective(p):
             y_pred = dynamic_composite_model(fit_x, *p)
@@ -229,7 +232,6 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
         popt = de_res.x
 
     elif algorithm == "hybrid_de_lm":
-        # 混合算法：全局启发式进化探索盆地 + 局部梯度精准精修
         de_bounds = list(zip(bounds_lower, bounds_upper))
         def de_objective(p):
             y_pred = dynamic_composite_model(fit_x, *p)
@@ -243,7 +245,6 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
         popt, _ = curve_fit(dynamic_composite_model, fit_x, y_net, p0=popt_global, bounds=bounds, maxfev=10000)
 
     else:
-        # 默认：标准 Trust Region Reflective 局部优化
         popt, _ = curve_fit(dynamic_composite_model, fit_x, y_net, p0=p0, bounds=bounds, maxfev=15000)
 
     # ---------------- 统计残差与评价指标 ----------------
@@ -251,12 +252,10 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
     y_total = y_total_net + fit_bg
     residuals = fit_y - y_total
 
-    # 拟合优度 R^2 计算
     ss_res = np.sum(residuals ** 2)
     ss_tot = np.sum((fit_y - np.mean(fit_y)) ** 2)
     r_squared = 1.0 - (ss_res / max(ss_tot, 1e-12))
 
-    # 卡方与约化卡方 (Reduced Chi-Square, 泊松光子计数统计权)
     weights = 1.0 / np.maximum(fit_y, 1.0)
     chi_squared = np.sum(weights * (residuals ** 2))
     dof = max(len(fit_x) - len(popt), 1)
