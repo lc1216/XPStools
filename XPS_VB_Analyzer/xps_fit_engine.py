@@ -1,5 +1,5 @@
 """
-xps_fit_engine.py - XPS 多物种物理分峰与拟合优化算法引擎 (支持重元素 Coster-Kronig 展宽、全局启发式进化与残差评估)
+xps_fit_engine.py - XPS 多物种物理分峰与拟合优化算法引擎 (支持主子峰动态耦合约束·Cs逆向锚定·Coster-Kronig展宽)
 """
 import numpy as np
 from scipy.optimize import curve_fit, differential_evolution
@@ -11,18 +11,14 @@ from xps_line_shapes import get_line_shape_func, symmetric_pseudo_voigt
 
 
 # ==============================================================================
-# 0. 原子级分峰物理求值器 (支持重元素 Coster-Kronig 展宽算子)
+# 0. 原子级分峰物理求值器
 # ==============================================================================
 def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_pseudo_voigt):
-    """
-    通用单组件物理求值器:
-    每种 spec_type 严格消费固定数量的参数，并通过注入的 peak_func 计算，两端施加边界平滑收敛约束
-    """
     col_edge, col_fill = spec_info.get("color", ('#0284c7', '#38bdf8'))
     r_branch = spec_info.get("branching_ratio", 0.50)
     ffac_default = spec_info.get("ck_broadening", 1.25)
 
-    if spec_type == "singlet":
+    if spec_type in ("singlet", "satellite_single"):
         pos, h, fwhm = p[0], p[1], p[2]
         y_sub = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
         return y_sub, [(y_sub, "", col_edge, col_fill, pos)], 3
@@ -37,10 +33,11 @@ def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_ps
             (y2, "_2p1_2", col_edge, col_fill, pos + split)
         ], 5
 
-    elif spec_type == "doublet_p_fe":
+    elif spec_type in ("doublet_p_fe", "doublet_p_p"):
         pos, h, fwhm, split = p[0], p[1], p[2], p[3]
-        ffac = ffac_default
-        h2 = h * (r_branch / max(ffac, 1e-4))
+        ffac = ffac_default if spec_type == "doublet_p_fe" else 1.0
+        r_b = r_branch if spec_type == "doublet_p_fe" else 0.50
+        h2 = h * (r_b / max(ffac, 1e-4))
         y1 = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
         y2 = apply_boundary_taper(x, peak_func(x, pos + split, h2, fwhm * ffac))
         return y1 + y2, [
@@ -48,17 +45,6 @@ def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_ps
             (y2, "_2p1_2", col_edge, col_fill, pos + split)
         ], 4
 
-    elif spec_type == "doublet_p_p":
-        pos, h, fwhm, split = p[0], p[1], p[2], p[3]
-        h2 = h * 0.50
-        y1 = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
-        y2 = apply_boundary_taper(x, peak_func(x, pos + split, h2, fwhm))
-        return y1 + y2, [
-            (y1, "_2p3_2", col_edge, col_fill, pos),
-            (y2, "_2p1_2", col_edge, col_fill, pos + split)
-        ], 4
-
-    # 升级：通用 d 轨道与支持 Coster-Kronig 寿命展宽的重元素 d 轨道 (如 Cs 3d)
     elif spec_type in ("doublet_d", "doublet_d_cs"):
         pos, h, fwhm, split = p[0], p[1], p[2], p[3]
         ffac = spec_info.get("ck_broadening", 1.0)
@@ -69,6 +55,23 @@ def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_ps
         return y1 + y2, [
             (y1, "_3d5_2", col_edge, col_fill, pos),
             (y2, "_3d3_2", col_edge, col_fill, pos + split)
+        ], 4
+
+    # 【关键突破】Cs 逆向锚定算子：以高能端 738.5 eV 孤立纯净 3d3/2 峰为主控基准，锁定右侧 3d5/2
+    elif spec_type == "doublet_d_cs_rev":
+        pos_left, h_left, fwhm_left, split = p[0], p[1], p[2], p[3]
+        ffac = spec_info.get("ck_broadening", 1.15)
+        r_b = spec_info.get("branching_ratio", 0.6667) # Area(3d3/2) / Area(3d5/2) = 2/3
+        pos_right = pos_left - split
+        fwhm_right = fwhm_left / max(ffac, 1e-4)
+        # Area(right) = 1.5 * Area(left) => h_right = h_left * (1.5 * ffac)
+        h_right = h_left * (1.0 / max(r_b, 1e-4)) * ffac
+
+        y_left = apply_boundary_taper(x, peak_func(x, pos_left, h_left, fwhm_left))
+        y_right = apply_boundary_taper(x, peak_func(x, pos_right, h_right, fwhm_right))
+        return y_left + y_right, [
+            (y_right, "_3d5_2", col_edge, col_fill, pos_right),
+            (y_left, "_3d3_2", col_edge, col_fill, pos_left)
         ], 4
 
     elif spec_type == "doublet_f":
@@ -117,7 +120,7 @@ def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_ps
 
 
 # ==============================================================================
-# 1. 拟合参数装配器
+# 1. 拟合参数装配器 (卫星峰施加相对主峰比例物理约束)
 # ==============================================================================
 def assemble_fit_parameters(active_selection, param_values_dict, max_y):
     species_list = []
@@ -128,11 +131,9 @@ def assemble_fit_parameters(active_selection, param_values_dict, max_y):
 
     for sym, keys in active_selection.items():
         mod = ALL_ELEMENT_MODULES.get(sym)
-        if not mod:
-            continue
+        if not mod: continue
         for key in keys:
-            if key not in mod.SPECIES_DEFINITIONS:
-                continue
+            if key not in mod.SPECIES_DEFINITIONS: continue
             spec = mod.SPECIES_DEFINITIONS[key]
             s_type = spec["type"]
             prefix = f"{sym}_{key}_"
@@ -142,46 +143,65 @@ def assemble_fit_parameters(active_selection, param_values_dict, max_y):
 
             pos_val = param_values_dict.get(prefix + "pos", pos_cfg["val"] if pos_cfg else 0.0)
             fwhm_val = param_values_dict.get(prefix + "fwhm", fwhm_cfg["val"] if fwhm_cfg else 1.2)
-            h_init = np.clip(max_y * (0.25 if "sat" in s_type else 0.70), 1e-4, h_upper_limit * 0.9)
 
-            species_list.append({"sym": sym, "key": key, "spec": spec, "type": s_type})
+            # 判断是否为卫星伴峰 (受主峰比例约束)
+            is_satellite = (spec.get("category") == "Fe_sat") or ("sat" in s_type.lower()) or ("sat" in key.lower())
 
-            if s_type == "singlet":
-                p0.extend([pos_val, h_init, fwhm_val])
-                bounds_lower.extend([pos_cfg["min"], 0.0, fwhm_cfg["min"]])
-                bounds_upper.extend([pos_cfg["max"], h_upper_limit, fwhm_cfg["max"]])
+            species_list.append({
+                "sym": sym, "key": key, "spec": spec, "type": s_type,
+                "is_sat": is_satellite
+            })
 
-            elif s_type == "doublet_p":
-                split_cfg = next((p for p in spec["params"] if p["id"] == "split"), None)
-                ffac_cfg = next((p for p in spec["params"] if p["id"] == "fwhm_fac"), None)
-                split_val = param_values_dict.get(prefix + "split", split_cfg["val"])
-                ffac_val = param_values_dict.get(prefix + "fwhm_fac", ffac_cfg["val"])
+            if is_satellite:
+                # 卫星峰的内部高度参数实际优化的是 sat_ratio (卫星峰/母主峰高度比)
+                sat_ratio_init = 0.25
+                sat_ratio_max = spec.get("sat_ratio_max", 0.45) # 理论上限严格限制在 0.45，杜绝倒挂
 
-                p0.extend([pos_val, h_init, fwhm_val, split_val, ffac_val])
-                bounds_lower.extend([pos_cfg["min"], 0.0, fwhm_cfg["min"], split_cfg["min"], ffac_cfg["min"]])
-                bounds_upper.extend([pos_cfg["max"], h_upper_limit, fwhm_cfg["max"], split_cfg["max"], ffac_cfg["max"]])
+                if s_type in ("singlet", "satellite_single"):
+                    p0.extend([pos_val, sat_ratio_init, fwhm_val])
+                    bounds_lower.extend([pos_cfg["min"], 0.01, fwhm_cfg["min"]])
+                    bounds_upper.extend([pos_cfg["max"], sat_ratio_max, fwhm_cfg["max"]])
+                else:
+                    split_cfg = next((p for p in spec["params"] if p["id"] == "split"), None)
+                    split_val = param_values_dict.get(prefix + "split", split_cfg["val"])
+                    p0.extend([pos_val, sat_ratio_init, fwhm_val, split_val])
+                    bounds_lower.extend([pos_cfg["min"], 0.01, fwhm_cfg["min"], split_cfg["min"]])
+                    bounds_upper.extend([pos_cfg["max"], sat_ratio_max, fwhm_cfg["max"], split_cfg["max"]])
+            else:
+                # 主峰独立优化绝对高度
+                h_init = np.clip(max_y * 0.70, 1e-4, h_upper_limit * 0.9)
 
-            # 兼容 doublet_d_cs 算子
-            elif s_type in ("doublet_p_fe", "doublet_p_p", "doublet_d", "doublet_d_cs", "doublet_f", "satellite_p", "satellite_p_fe"):
-                split_cfg = next((p for p in spec["params"] if p["id"] == "split"), None)
-                split_val = param_values_dict.get(prefix + "split", split_cfg["val"])
+                if s_type == "singlet":
+                    p0.extend([pos_val, h_init, fwhm_val])
+                    bounds_lower.extend([pos_cfg["min"], 0.0, fwhm_cfg["min"]])
+                    bounds_upper.extend([pos_cfg["max"], h_upper_limit, fwhm_cfg["max"]])
 
-                p0.extend([pos_val, h_init, fwhm_val, split_val])
-                bounds_lower.extend([pos_cfg["min"], 0.0, fwhm_cfg["min"], split_cfg["min"]])
-                bounds_upper.extend([pos_cfg["max"], h_upper_limit, fwhm_cfg["max"], split_cfg["max"]])
+                elif s_type == "doublet_p":
+                    split_cfg = next((p for p in spec["params"] if p["id"] == "split"), None)
+                    ffac_cfg = next((p for p in spec["params"] if p["id"] == "fwhm_fac"), None)
+                    split_val = param_values_dict.get(prefix + "split", split_cfg["val"])
+                    ffac_val = param_values_dict.get(prefix + "fwhm_fac", ffac_cfg["val"])
+                    p0.extend([pos_val, h_init, fwhm_val, split_val, ffac_val])
+                    bounds_lower.extend([pos_cfg["min"], 0.0, fwhm_cfg["min"], split_cfg["min"], ffac_cfg["min"]])
+                    bounds_upper.extend([pos_cfg["max"], h_upper_limit, fwhm_cfg["max"], split_cfg["max"], ffac_cfg["max"]])
 
-            elif s_type == "fe3_mult":
-                m_shift_cfg = next((p for p in spec["params"] if p["id"] == "mult_shift"), None)
-                m_ratio_cfg = next((p for p in spec["params"] if p["id"] == "mult_ratio"), None)
-                split_cfg = next((p for p in spec["params"] if p["id"] == "split"), None)
+                elif s_type in ("doublet_p_fe", "doublet_p_p", "doublet_d", "doublet_d_cs", "doublet_d_cs_rev", "doublet_f"):
+                    split_cfg = next((p for p in spec["params"] if p["id"] == "split"), None)
+                    split_val = param_values_dict.get(prefix + "split", split_cfg["val"])
+                    p0.extend([pos_val, h_init, fwhm_val, split_val])
+                    bounds_lower.extend([pos_cfg["min"], 0.0, fwhm_cfg["min"], split_cfg["min"]])
+                    bounds_upper.extend([pos_cfg["max"], h_upper_limit, fwhm_cfg["max"], split_cfg["max"]])
 
-                m_shift = param_values_dict.get(prefix + "mult_shift", m_shift_cfg["val"])
-                m_ratio = param_values_dict.get(prefix + "mult_ratio", m_ratio_cfg["val"])
-                split_val = param_values_dict.get(prefix + "split", split_cfg["val"])
-
-                p0.extend([pos_val, h_init, fwhm_val, m_shift, m_ratio, split_val])
-                bounds_lower.extend([pos_cfg["min"], 0.0, fwhm_cfg["min"], m_shift_cfg["min"], m_ratio_cfg["min"], split_cfg["min"]])
-                bounds_upper.extend([pos_cfg["max"], h_upper_limit, fwhm_cfg["max"], m_shift_cfg["max"], m_ratio_cfg["max"], split_cfg["max"]])
+                elif s_type == "fe3_mult":
+                    m_shift_cfg = next((p for p in spec["params"] if p["id"] == "mult_shift"), None)
+                    m_ratio_cfg = next((p for p in spec["params"] if p["id"] == "mult_ratio"), None)
+                    split_cfg = next((p for p in spec["params"] if p["id"] == "split"), None)
+                    m_shift = param_values_dict.get(prefix + "mult_shift", m_shift_cfg["val"])
+                    m_ratio = param_values_dict.get(prefix + "mult_ratio", m_ratio_cfg["val"])
+                    split_val = param_values_dict.get(prefix + "split", split_cfg["val"])
+                    p0.extend([pos_val, h_init, fwhm_val, m_shift, m_ratio, split_val])
+                    bounds_lower.extend([pos_cfg["min"], 0.0, fwhm_cfg["min"], m_shift_cfg["min"], m_ratio_cfg["min"], split_cfg["min"]])
+                    bounds_upper.extend([pos_cfg["max"], h_upper_limit, fwhm_cfg["max"], m_shift_cfg["max"], m_ratio_cfg["max"], split_cfg["max"]])
 
     return species_list, p0, (bounds_lower, bounds_upper)
 
@@ -195,7 +215,6 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
         raise ValueError("有效拟合点数过少 (至少需 10 个有效数据点)")
 
     active_peak_func = get_line_shape_func(line_shape_name)
-
     y_net_raw = np.maximum(fit_y - fit_bg, 0.0)
     y_net = apply_boundary_taper(fit_x, y_net_raw)
     max_y = float(np.max(y_net))
@@ -205,49 +224,91 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
         raise ValueError("当前未配置任何有效的拟合化学态")
 
     def dynamic_composite_model(x_data, *params):
+        # 阶段 1: 提取所有主峰的实时高度
+        main_heights = {}
+        idx = 0
+        for item in species_list:
+            s_type = item["type"]
+            key = item["key"]
+            if not item["is_sat"]:
+                main_heights[key] = max(float(params[idx + 1]), 1e-4)
+            n_consumed = 5 if s_type == "doublet_p" else (6 if s_type == "fe3_mult" else (3 if s_type in ("singlet", "satellite_single") else 4))
+            idx += n_consumed
+
+        # 阶段 2: 动态装配并耦合卫星峰高度
         idx = 0
         y_model = np.zeros_like(x_data, dtype=np.float64)
         for item in species_list:
-            y_sub, _, n_consumed = evaluate_atomic_component(
-                item["type"], x_data, params[idx:], item["spec"], peak_func=active_peak_func
+            spec = item["spec"]
+            s_type = item["type"]
+            key = item["key"]
+            n_consumed = 5 if s_type == "doublet_p" else (6 if s_type == "fe3_mult" else (3 if s_type in ("singlet", "satellite_single") else 4))
+            p_slice = list(params[idx : idx + n_consumed])
+
+            if item["is_sat"]:
+                sat_ratio = p_slice[1]
+                parent_key = spec.get("parent_key")
+                if not parent_key:
+                    if "fe2" in key.lower(): parent_key = "Fe2+_main"
+                    elif "fe3" in key.lower(): parent_key = "Fe3+_main"
+                h_parent = main_heights.get(parent_key, max_y * 0.5)
+                # 强制约束卫星峰高度
+                p_slice[1] = h_parent * sat_ratio
+
+            y_sub, _, _ = evaluate_atomic_component(
+                s_type, x_data, p_slice, spec, peak_func=active_peak_func
             )
             y_model += y_sub
             idx += n_consumed
         return y_model
 
-    # ---------------- 启发式与局部算法调度 ----------------
+    # 算法执行
     bounds_lower, bounds_upper = bounds
     popt = None
 
     if algorithm == "differential_evolution":
         de_bounds = list(zip(bounds_lower, bounds_upper))
         def de_objective(p):
-            y_pred = dynamic_composite_model(fit_x, *p)
-            return np.sum((y_net - y_pred) ** 2)
-
-        de_res = differential_evolution(
-            de_objective, de_bounds, maxiter=45, popsize=8,
-            mutation=(0.5, 1.0), recombination=0.7, seed=42, polish=True
-        )
+            return np.sum((y_net - dynamic_composite_model(fit_x, *p)) ** 2)
+        de_res = differential_evolution(de_objective, de_bounds, maxiter=45, popsize=8, seed=42, polish=True)
         popt = de_res.x
 
     elif algorithm == "hybrid_de_lm":
         de_bounds = list(zip(bounds_lower, bounds_upper))
         def de_objective(p):
-            y_pred = dynamic_composite_model(fit_x, *p)
-            return np.sum((y_net - y_pred) ** 2)
-
-        de_res = differential_evolution(
-            de_objective, de_bounds, maxiter=30, popsize=6,
-            mutation=(0.5, 1.0), recombination=0.7, seed=42, polish=False
-        )
+            return np.sum((y_net - dynamic_composite_model(fit_x, *p)) ** 2)
+        de_res = differential_evolution(de_objective, de_bounds, maxiter=30, popsize=6, seed=42, polish=False)
         popt_global = np.clip(de_res.x, bounds_lower, bounds_upper)
         popt, _ = curve_fit(dynamic_composite_model, fit_x, y_net, p0=popt_global, bounds=bounds, maxfev=10000)
 
     else:
         popt, _ = curve_fit(dynamic_composite_model, fit_x, y_net, p0=p0, bounds=bounds, maxfev=15000)
 
-    # ---------------- 统计残差与评价指标 ----------------
+    # 将优化后的相对比例还原为真实物理绝对高度供绘图与定量
+    popt_actual = np.copy(popt)
+    main_heights_final = {}
+    idx = 0
+    for item in species_list:
+        s_type = item["type"]
+        if not item["is_sat"]:
+            main_heights_final[item["key"]] = max(float(popt[idx + 1]), 1e-4)
+        n_consumed = 5 if s_type == "doublet_p" else (6 if s_type == "fe3_mult" else (3 if s_type in ("singlet", "satellite_single") else 4))
+        idx += n_consumed
+
+    idx = 0
+    for item in species_list:
+        s_type = item["type"]
+        key = item["key"]
+        n_consumed = 5 if s_type == "doublet_p" else (6 if s_type == "fe3_mult" else (3 if s_type in ("singlet", "satellite_single") else 4))
+        if item["is_sat"]:
+            parent_key = item["spec"].get("parent_key")
+            if not parent_key:
+                if "fe2" in key.lower(): parent_key = "Fe2+_main"
+                elif "fe3" in key.lower(): parent_key = "Fe3+_main"
+            h_parent = main_heights_final.get(parent_key, max_y * 0.5)
+            popt_actual[idx + 1] = h_parent * popt[idx + 1]
+        idx += n_consumed
+
     y_total_net = dynamic_composite_model(fit_x, *popt)
     y_total = y_total_net + fit_bg
     residuals = fit_y - y_total
@@ -261,7 +322,6 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
     dof = max(len(fit_x) - len(popt), 1)
     red_chi_squared = chi_squared / dof
 
-    # ---------------- 组装报告与图层组件 ----------------
     trapz = get_trapz_func()
     peaks_plot = []
     legend_custom_handles = [
@@ -286,17 +346,15 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
         spec = item["spec"]
         sym = item["sym"]
         s_type = item["type"]
+        n_consumed = 5 if s_type == "doublet_p" else (6 if s_type == "fe3_mult" else (3 if s_type in ("singlet", "satellite_single") else 4))
 
-        y_comp, subpeaks, n_consumed = evaluate_atomic_component(
-            s_type, fit_x, popt[idx:], spec, peak_func=active_peak_func
+        y_comp, subpeaks, _ = evaluate_atomic_component(
+            s_type, fit_x, popt_actual[idx:], spec, peak_func=active_peak_func
         )
 
         evaluated_components.append({
-            "sym": sym,
-            "key": item["key"],
-            "spec": spec,
-            "subpeaks": subpeaks,
-            "type": s_type
+            "sym": sym, "key": item["key"], "spec": spec,
+            "subpeaks": subpeaks, "type": s_type
         })
 
         for sub_y, suffix, c_e, c_f, sub_pos in subpeaks:
@@ -311,7 +369,7 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
 
         legend_custom_handles.append(mpatches.Patch(facecolor=c_fill, edgecolor=c_edge, alpha=0.6, label=spec["name"]))
         main_pos = subpeaks[0][4]
-        report_sections.append(f"• {spec['name']}: {main_pos:.2f} eV (FWHM: {popt[idx+2]:.2f} eV)")
+        report_sections.append(f"• {spec['name']}: {main_pos:.2f} eV (FWHM: {popt_actual[idx+2]:.2f} eV)")
 
         idx += n_consumed
 
@@ -320,32 +378,17 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
     full_report_text = "\n".join(report_sections)
 
     fit_context = {
-        "x": fit_x,
-        "y_raw": fit_y,
-        "y_bg": fit_bg,
-        "y_total": y_total,
-        "residuals": residuals,
-        "r_squared": r_squared,
-        "red_chi_squared": red_chi_squared,
-        "charge_shift": charge_shift,
-        "line_shape": line_shape_name,
-        "bg_mode": bg_mode_name,
-        "evaluated_components": evaluated_components,
-        "quant_report": quant_report,
-        "report_text": full_report_text,
-        "export_headers": export_headers,
-        "export_columns": export_columns,
-        "active_selection": active_selection,
-        "trapz_func": trapz,
+        "x": fit_x, "y_raw": fit_y, "y_bg": fit_bg, "y_total": y_total,
+        "residuals": residuals, "r_squared": r_squared, "red_chi_squared": red_chi_squared,
+        "charge_shift": charge_shift, "line_shape": line_shape_name, "bg_mode": bg_mode_name,
+        "evaluated_components": evaluated_components, "quant_report": quant_report,
+        "report_text": full_report_text, "export_headers": export_headers,
+        "export_columns": export_columns, "active_selection": active_selection, "trapz_func": trapz,
     }
 
     return {
-        "y_total": y_total,
-        "residuals": residuals,
-        "r_squared": r_squared,
-        "red_chi_squared": red_chi_squared,
-        "peaks_plot": peaks_plot,
-        "legend_handles": legend_custom_handles,
-        "report_text": full_report_text,
+        "y_total": y_total, "residuals": residuals, "r_squared": r_squared,
+        "red_chi_squared": red_chi_squared, "peaks_plot": peaks_plot,
+        "legend_handles": legend_custom_handles, "report_text": full_report_text,
         "fit_context": fit_context
     }
