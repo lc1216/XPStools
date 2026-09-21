@@ -1,5 +1,5 @@
 """
-xps_fit_engine.py - XPS 多物种物理分峰与拟合优化算法引擎 (支持主子峰动态耦合约束·Cs逆向锚定·Coster-Kronig展宽)
+xps_fit_engine.py - XPS 多物种物理分峰与拟合优化算法引擎 (支持 Ce 3d 强关联自旋双峰模型·解离维数灾难)
 """
 import numpy as np
 from scipy.optimize import curve_fit, differential_evolution
@@ -22,6 +22,27 @@ def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_ps
         pos, h, fwhm = p[0], p[1], p[2]
         y_sub = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
         return y_sub, [(y_sub, "", col_edge, col_fill, pos)], 3
+
+    # 【新增核心】Ce 3d 专属成对多体双峰算子 (v 锚定 u, 强行拉起 900-920 eV 谱带)
+    elif spec_type == "doublet_d_ce":
+        pos_v, h_v, fwhm_v, split = p[0], p[1], p[2], p[3]
+        r_b = spec_info.get("branching_ratio", 0.75) # u/v 理论面积比 ~0.67-0.80
+        ffac = spec_info.get("ck_broadening", 1.05)   # u 系列寿命展宽
+        
+        pos_u = pos_v + split
+        fwhm_u = fwhm_v * ffac
+        h_u = h_v * (r_b / ffac)
+
+        y_v = apply_boundary_taper(x, peak_func(x, pos_v, h_v, fwhm_v))
+        y_u = apply_boundary_taper(x, peak_func(x, pos_u, h_u, fwhm_u))
+
+        suffix_v = spec_info.get("suffix_v", " (v, 3d5/2)")
+        suffix_u = spec_info.get("suffix_u", " (u, 3d3/2)")
+
+        return y_v + y_u, [
+            (y_v, suffix_v, col_edge, col_fill, pos_v),
+            (y_u, suffix_u, col_edge, col_fill, pos_u)
+        ], 4
 
     elif spec_type == "doublet_p":
         pos, h, fwhm, split, ffac = p[0], p[1], p[2], p[3], p[4]
@@ -57,14 +78,12 @@ def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_ps
             (y2, "_3d3_2", col_edge, col_fill, pos + split)
         ], 4
 
-    # 【关键突破】Cs 逆向锚定算子：以高能端 738.5 eV 孤立纯净 3d3/2 峰为主控基准，锁定右侧 3d5/2
     elif spec_type == "doublet_d_cs_rev":
         pos_left, h_left, fwhm_left, split = p[0], p[1], p[2], p[3]
         ffac = spec_info.get("ck_broadening", 1.15)
-        r_b = spec_info.get("branching_ratio", 0.6667) # Area(3d3/2) / Area(3d5/2) = 2/3
+        r_b = spec_info.get("branching_ratio", 0.6667)
         pos_right = pos_left - split
         fwhm_right = fwhm_left / max(ffac, 1e-4)
-        # Area(right) = 1.5 * Area(left) => h_right = h_left * (1.5 * ffac)
         h_right = h_left * (1.0 / max(r_b, 1e-4)) * ffac
 
         y_left = apply_boundary_taper(x, peak_func(x, pos_left, h_left, fwhm_left))
@@ -120,14 +139,14 @@ def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_ps
 
 
 # ==============================================================================
-# 1. 拟合参数装配器 (卫星峰施加相对主峰比例物理约束)
+# 1. 拟合参数装配器
 # ==============================================================================
 def assemble_fit_parameters(active_selection, param_values_dict, max_y):
     species_list = []
     p0 = []
     bounds_lower = []
     bounds_upper = []
-    h_upper_limit = max(max_y * 3.0, 100.0)
+    h_upper_limit = max(max_y * 3.5, 100.0)
 
     for sym, keys in active_selection.items():
         mod = ALL_ELEMENT_MODULES.get(sym)
@@ -144,18 +163,17 @@ def assemble_fit_parameters(active_selection, param_values_dict, max_y):
             pos_val = param_values_dict.get(prefix + "pos", pos_cfg["val"] if pos_cfg else 0.0)
             fwhm_val = param_values_dict.get(prefix + "fwhm", fwhm_cfg["val"] if fwhm_cfg else 1.2)
 
-            # 判断是否为卫星伴峰 (受主峰比例约束)
-            is_satellite = (spec.get("category") == "Fe_sat") or ("sat" in s_type.lower()) or ("sat" in key.lower())
+            # 仅在 Fe 专属卫星峰时触发比例约束，避免污染 Ce 体系
+            is_fe_satellite = (sym == "Fe") and ((spec.get("category") == "Fe_sat") or ("sat" in key.lower()))
 
             species_list.append({
                 "sym": sym, "key": key, "spec": spec, "type": s_type,
-                "is_sat": is_satellite
+                "is_sat": is_fe_satellite
             })
 
-            if is_satellite:
-                # 卫星峰的内部高度参数实际优化的是 sat_ratio (卫星峰/母主峰高度比)
+            if is_fe_satellite:
                 sat_ratio_init = 0.25
-                sat_ratio_max = spec.get("sat_ratio_max", 0.45) # 理论上限严格限制在 0.45，杜绝倒挂
+                sat_ratio_max = spec.get("sat_ratio_max", 0.45)
 
                 if s_type in ("singlet", "satellite_single"):
                     p0.extend([pos_val, sat_ratio_init, fwhm_val])
@@ -168,13 +186,19 @@ def assemble_fit_parameters(active_selection, param_values_dict, max_y):
                     bounds_lower.extend([pos_cfg["min"], 0.01, fwhm_cfg["min"], split_cfg["min"]])
                     bounds_upper.extend([pos_cfg["max"], sat_ratio_max, fwhm_cfg["max"], split_cfg["max"]])
             else:
-                # 主峰独立优化绝对高度
-                h_init = np.clip(max_y * 0.70, 1e-4, h_upper_limit * 0.9)
+                h_init = np.clip(max_y * 0.65, 1e-4, h_upper_limit * 0.9)
 
-                if s_type == "singlet":
+                if s_type in ("singlet", "satellite_single"):
                     p0.extend([pos_val, h_init, fwhm_val])
                     bounds_lower.extend([pos_cfg["min"], 0.0, fwhm_cfg["min"]])
                     bounds_upper.extend([pos_cfg["max"], h_upper_limit, fwhm_cfg["max"]])
+
+                elif s_type in ("doublet_p_fe", "doublet_p_p", "doublet_d", "doublet_d_cs", "doublet_d_cs_rev", "doublet_d_ce", "doublet_f"):
+                    split_cfg = next((p for p in spec["params"] if p["id"] == "split"), None)
+                    split_val = param_values_dict.get(prefix + "split", split_cfg["val"])
+                    p0.extend([pos_val, h_init, fwhm_val, split_val])
+                    bounds_lower.extend([pos_cfg["min"], 0.0, fwhm_cfg["min"], split_cfg["min"]])
+                    bounds_upper.extend([pos_cfg["max"], h_upper_limit, fwhm_cfg["max"], split_cfg["max"]])
 
                 elif s_type == "doublet_p":
                     split_cfg = next((p for p in spec["params"] if p["id"] == "split"), None)
@@ -184,13 +208,6 @@ def assemble_fit_parameters(active_selection, param_values_dict, max_y):
                     p0.extend([pos_val, h_init, fwhm_val, split_val, ffac_val])
                     bounds_lower.extend([pos_cfg["min"], 0.0, fwhm_cfg["min"], split_cfg["min"], ffac_cfg["min"]])
                     bounds_upper.extend([pos_cfg["max"], h_upper_limit, fwhm_cfg["max"], split_cfg["max"], ffac_cfg["max"]])
-
-                elif s_type in ("doublet_p_fe", "doublet_p_p", "doublet_d", "doublet_d_cs", "doublet_d_cs_rev", "doublet_f"):
-                    split_cfg = next((p for p in spec["params"] if p["id"] == "split"), None)
-                    split_val = param_values_dict.get(prefix + "split", split_cfg["val"])
-                    p0.extend([pos_val, h_init, fwhm_val, split_val])
-                    bounds_lower.extend([pos_cfg["min"], 0.0, fwhm_cfg["min"], split_cfg["min"]])
-                    bounds_upper.extend([pos_cfg["max"], h_upper_limit, fwhm_cfg["max"], split_cfg["max"]])
 
                 elif s_type == "fe3_mult":
                     m_shift_cfg = next((p for p in spec["params"] if p["id"] == "mult_shift"), None)
@@ -207,7 +224,7 @@ def assemble_fit_parameters(active_selection, param_values_dict, max_y):
 
 
 # ==============================================================================
-# 2. 拟合执行与残差评估调度中心
+# 2. 拟合执行核心
 # ==============================================================================
 def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
                      line_shape_name, bg_mode_name, charge_shift=0.0, algorithm="curve_fit"):
@@ -224,7 +241,6 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
         raise ValueError("当前未配置任何有效的拟合化学态")
 
     def dynamic_composite_model(x_data, *params):
-        # 阶段 1: 提取所有主峰的实时高度
         main_heights = {}
         idx = 0
         for item in species_list:
@@ -235,7 +251,6 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
             n_consumed = 5 if s_type == "doublet_p" else (6 if s_type == "fe3_mult" else (3 if s_type in ("singlet", "satellite_single") else 4))
             idx += n_consumed
 
-        # 阶段 2: 动态装配并耦合卫星峰高度
         idx = 0
         y_model = np.zeros_like(x_data, dtype=np.float64)
         for item in species_list:
@@ -252,7 +267,6 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
                     if "fe2" in key.lower(): parent_key = "Fe2+_main"
                     elif "fe3" in key.lower(): parent_key = "Fe3+_main"
                 h_parent = main_heights.get(parent_key, max_y * 0.5)
-                # 强制约束卫星峰高度
                 p_slice[1] = h_parent * sat_ratio
 
             y_sub, _, _ = evaluate_atomic_component(
@@ -262,7 +276,6 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
             idx += n_consumed
         return y_model
 
-    # 算法执行
     bounds_lower, bounds_upper = bounds
     popt = None
 
@@ -270,21 +283,20 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
         de_bounds = list(zip(bounds_lower, bounds_upper))
         def de_objective(p):
             return np.sum((y_net - dynamic_composite_model(fit_x, *p)) ** 2)
-        de_res = differential_evolution(de_objective, de_bounds, maxiter=45, popsize=8, seed=42, polish=True)
+        de_res = differential_evolution(de_objective, de_bounds, maxiter=50, popsize=10, seed=42, polish=True)
         popt = de_res.x
 
     elif algorithm == "hybrid_de_lm":
         de_bounds = list(zip(bounds_lower, bounds_upper))
         def de_objective(p):
             return np.sum((y_net - dynamic_composite_model(fit_x, *p)) ** 2)
-        de_res = differential_evolution(de_objective, de_bounds, maxiter=30, popsize=6, seed=42, polish=False)
+        de_res = differential_evolution(de_objective, de_bounds, maxiter=35, popsize=8, seed=42, polish=False)
         popt_global = np.clip(de_res.x, bounds_lower, bounds_upper)
-        popt, _ = curve_fit(dynamic_composite_model, fit_x, y_net, p0=popt_global, bounds=bounds, maxfev=10000)
+        popt, _ = curve_fit(dynamic_composite_model, fit_x, y_net, p0=popt_global, bounds=bounds, maxfev=15000)
 
     else:
-        popt, _ = curve_fit(dynamic_composite_model, fit_x, y_net, p0=p0, bounds=bounds, maxfev=15000)
+        popt, _ = curve_fit(dynamic_composite_model, fit_x, y_net, p0=p0, bounds=bounds, maxfev=20000)
 
-    # 将优化后的相对比例还原为真实物理绝对高度供绘图与定量
     popt_actual = np.copy(popt)
     main_heights_final = {}
     idx = 0
