@@ -1,5 +1,5 @@
 """
-xps_fit_engine.py - XPS 多物种物理分峰与拟合优化算法引擎 (支持 Ce 3d 强关联自旋双峰模型·解离维数灾难)
+xps_fit_engine.py - XPS 多物种物理分峰与拟合优化算法引擎 (彻底修复 doublet_d_ce 元组越界缺陷)
 """
 import numpy as np
 from scipy.optimize import curve_fit, differential_evolution
@@ -11,7 +11,7 @@ from xps_line_shapes import get_line_shape_func, symmetric_pseudo_voigt
 
 
 # ==============================================================================
-# 0. 原子级分峰物理求值器
+# 0. 原子级分峰物理求值器 (严格保证子峰元组为 5 项契约: y, suffix, edge, fill, pos)
 # ==============================================================================
 def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_pseudo_voigt):
     col_edge, col_fill = spec_info.get("color", ('#0284c7', '#38bdf8'))
@@ -23,15 +23,15 @@ def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_ps
         y_sub = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
         return y_sub, [(y_sub, "", col_edge, col_fill, pos)], 3
 
-    # 【新增核心】Ce 3d 专属成对多体双峰算子 (v 锚定 u, 强行拉起 900-920 eV 谱带)
+    # Ce 3d 专属成对多体双峰算子 (严格返回标准 5 元组契约)
     elif spec_type == "doublet_d_ce":
         pos_v, h_v, fwhm_v, split = p[0], p[1], p[2], p[3]
-        r_b = spec_info.get("branching_ratio", 0.75) # u/v 理论面积比 ~0.67-0.80
-        ffac = spec_info.get("ck_broadening", 1.05)   # u 系列寿命展宽
+        r_b = spec_info.get("branching_ratio", 0.75)
+        ffac = spec_info.get("ck_broadening", 1.05)
         
         pos_u = pos_v + split
         fwhm_u = fwhm_v * ffac
-        h_u = h_v * (r_b / ffac)
+        h_u = h_v * (r_b / max(ffac, 1e-4))
 
         y_v = apply_boundary_taper(x, peak_func(x, pos_v, h_v, fwhm_v))
         y_u = apply_boundary_taper(x, peak_func(x, pos_u, h_u, fwhm_u))
@@ -39,6 +39,7 @@ def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_ps
         suffix_v = spec_info.get("suffix_v", " (v, 3d5/2)")
         suffix_u = spec_info.get("suffix_u", " (u, 3d3/2)")
 
+        # 每个元组严格保证 5 个元素: (y_array, suffix_name, edge_color, fill_color, center_pos)
         return y_v + y_u, [
             (y_v, suffix_v, col_edge, col_fill, pos_v),
             (y_u, suffix_u, col_edge, col_fill, pos_u)
@@ -163,7 +164,6 @@ def assemble_fit_parameters(active_selection, param_values_dict, max_y):
             pos_val = param_values_dict.get(prefix + "pos", pos_cfg["val"] if pos_cfg else 0.0)
             fwhm_val = param_values_dict.get(prefix + "fwhm", fwhm_cfg["val"] if fwhm_cfg else 1.2)
 
-            # 仅在 Fe 专属卫星峰时触发比例约束，避免污染 Ce 体系
             is_fe_satellite = (sym == "Fe") and ((spec.get("category") == "Fe_sat") or ("sat" in key.lower()))
 
             species_list.append({
@@ -224,7 +224,7 @@ def assemble_fit_parameters(active_selection, param_values_dict, max_y):
 
 
 # ==============================================================================
-# 2. 拟合执行核心
+# 2. 拟合执行核心与综合评估
 # ==============================================================================
 def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
                      line_shape_name, bg_mode_name, charge_shift=0.0, algorithm="curve_fit"):
@@ -380,7 +380,10 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
             c_edge, c_fill = spec.get("color", ('#0284c7', '#38bdf8'))
 
         legend_custom_handles.append(mpatches.Patch(facecolor=c_fill, edgecolor=c_edge, alpha=0.6, label=spec["name"]))
-        main_pos = subpeaks[0][4]
+        
+        # 安全读取中心结合能位置（支持不同长度的子峰元组结构）
+        first_sub = subpeaks[0]
+        main_pos = first_sub[4] if len(first_sub) > 4 else popt_actual[idx]
         report_sections.append(f"• {spec['name']}: {main_pos:.2f} eV (FWHM: {popt_actual[idx+2]:.2f} eV)")
 
         idx += n_consumed
