@@ -1,5 +1,5 @@
 """
-xps_database/quantification.py - XPS 元素相对摩尔比与价态相对含量综合定量计算引擎
+xps_database/quantification.py - XPS 元素相对摩尔比与价态相对含量综合定量计算引擎 (防乱码标准版)
 """
 import numpy as np
 
@@ -37,12 +37,20 @@ DEFAULT_RSF = {
 
 
 # ==============================================================================
-# 1. 价态与物种名称清洗归并
+# 1. 价态与物种名称清洗归并 (全兼容无乱码版)
 # ==============================================================================
 def get_clean_valence_name(key, name):
     """
-    根据物种的 key 和 name 提取精简标准的价态/物种分类名称 (用于定量合并)
+    根据物种的 key 和 name 提取精简标准的价态分类名称 (卫星峰归并入主价态)
     """
+    # 钴 (Co) 体系: 卫星峰在定量上严格归并入对应的主价态
+    if "co3" in key.lower():
+        return "Co(III)"
+    if "co2" in key.lower() or "co_sat" in key.lower():
+        return "Co(II)"
+    if "co0" in key.lower():
+        return "Co(0) (金属态)"
+
     # 氩体系
     if "Ar_implanted" in key: return "Ar (注入态/刻蚀残留)"
     if "Ar_trapped" in key: return "Ar (孔道捕集态)"
@@ -141,9 +149,7 @@ def get_clean_valence_name(key, name):
     if "Fe2+" in key: return "Fe2+"
     if "Fe3+" in key: return "Fe3+"
     if "Fe0" in key: return "Fe0"
-    if "Co3+" in key: return "Co3+"
-    if "Co2+" in key: return "Co2+"
-    if "Co0" in key: return "Co0"
+    
     if "Ni2+" in key: return "Ni2+"
     if "Ni3+" in key: return "Ni3+"
     if "Ni0" in key: return "Ni0"
@@ -189,7 +195,6 @@ def get_clean_valence_name(key, name):
     if "V4+" in key: return "V4+"
     if "V5+" in key: return "V5+"
 
-    # 在 get_clean_valence_name 函数中追加：
     if "P_phosphide" in key: return "M-P (金属磷化物)"
     if "P_elemental" in key: return "P0 (单质/黑磷)"
     if "P_covalent_C" in key: return "C-P (共价磷)"
@@ -269,6 +274,7 @@ def get_clean_valence_name(key, name):
 # ==============================================================================
 def calculate_valence_ratios(evaluated_components, fit_x, trapz_func):
     element_areas = {}
+    detailed_subpeak_areas = {}
 
     for comp in evaluated_components:
         sym = comp["sym"]
@@ -282,14 +288,19 @@ def calculate_valence_ratios(evaluated_components, fit_x, trapz_func):
             comp_area += area
 
         clean_name = get_clean_valence_name(key, spec.get("name", key))
+        raw_display_name = spec.get("name", key)
 
         if sym not in element_areas:
             element_areas[sym] = {}
+            detailed_subpeak_areas[sym] = {}
 
         if clean_name not in element_areas[sym]:
             element_areas[sym][clean_name] = 0.0
-
         element_areas[sym][clean_name] += comp_area
+
+        if raw_display_name not in detailed_subpeak_areas[sym]:
+            detailed_subpeak_areas[sym][raw_display_name] = 0.0
+        detailed_subpeak_areas[sym][raw_display_name] += comp_area
 
     report_lines = []
     valence_results = {}
@@ -336,7 +347,7 @@ def calculate_valence_ratios(evaluated_components, fit_x, trapz_func):
     for sym, states in element_areas.items():
         total_elem_area = sum(states.values())
         valence_results[sym] = {}
-        report_lines.append(f"\n【{sym} 价态相对比例】:")
+        report_lines.append(f"\n【{sym} 综合化合价态相对比例 (含专属卫星峰归并)】:")
 
         if total_elem_area <= 1e-9:
             for state_name in states:
@@ -348,5 +359,11 @@ def calculate_valence_ratios(evaluated_components, fit_x, trapz_func):
             pct = (area / total_elem_area) * 100.0
             valence_results[sym][state_name] = {"area": area, "pct": pct}
             report_lines.append(f"  • {state_name}: {pct:.1f} %")
+
+        # 详细子相明细说明
+        report_lines.append(f"  --- [{sym} 独立子相及卫星伴峰细分贡献] ---")
+        for sub_name, s_area in detailed_subpeak_areas[sym].items():
+            sub_pct = (s_area / total_elem_area) * 100.0
+            report_lines.append(f"    - {sub_name}: {sub_pct:.1f} % (面积: {s_area:.1f})")
 
     return valence_results, "\n".join(report_lines)
