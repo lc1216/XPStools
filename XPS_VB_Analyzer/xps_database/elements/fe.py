@@ -1,5 +1,5 @@
 """
-xps_database/elements/fe.py - Fe (铁) 专属物理规范 (带母子峰耦合映射与物理边界截断)
+xps_database/elements/fe.py - Fe (铁·2p) 专属物理规范 (带母子峰耦合映射与多重态完整版)
 """
 ELEMENT_SYMBOL = "Fe"
 ELEMENT_NAME = "Iron (铁·2p)"
@@ -40,7 +40,7 @@ SPECIES_DEFINITIONS = {
         ]
     },
 
-    # 3. Fe2+ 卫星峰 (单峰) -> 绑定 Fe2+_main，严格限制高度比不超过 40%
+    # 3. Fe2+ 卫星峰 (单峰) -> 绑定 Fe2+_main
     "Fe2+_sat_single": {
         "name": "Fe2+ 卫星峰 (单峰)",
         "grid_pos": (0, 1),
@@ -56,7 +56,7 @@ SPECIES_DEFINITIONS = {
         ]
     },
 
-    # 4. Fe3+ 卫星峰 (单峰) -> 绑定 Fe3+_main，严格限制高度比不超过 45%
+    # 4. Fe3+ 卫星峰 (单峰) -> 绑定 Fe3+_main
     "Fe3+_sat_single": {
         "name": "Fe3+ 卫星峰 (单峰)",
         "grid_pos": (1, 1),
@@ -110,7 +110,7 @@ SPECIES_DEFINITIONS = {
         ]
     },
 
-    # 7. Fe3+ 713 eV 多重态伴峰 (8峰推荐配置)
+    # 7. Fe3+ 713 eV 多重态伴峰 (修复为严格的 6 参数规范)
     "Fe3+_mult": {
         "name": "Fe3+ 713eV多重态伴峰 (8峰推荐)",
         "grid_pos": (1, 3),
@@ -125,7 +125,7 @@ SPECIES_DEFINITIONS = {
             {"id": "pos", "label": "Fe3+ 主峰参考 (eV):", "val": 711.00, "min": 710.3, "max": 711.8, "step": 0.05},
             {"id": "fwhm", "label": "Fe3+ FWHM (eV):", "val": 2.30, "min": 1.0, "max": 3.2, "step": 0.05},
             {"id": "mult_shift", "label": "713 eV 伴峰位移 (eV):", "val": 1.80, "min": 1.4, "max": 2.2, "step": 0.05},
-            {"id": "mult_ratio", "label": "713 eV 伴峰高度比:", "val": 0.35, "min": 0.10, "max": 0.45, "step": 0.02},
+            {"id": "mult_ratio", "label": "713 eV 伴峰高度比:", "val": 0.35, "min": 0.10, "max": 0.50, "step": 0.02},
             {"id": "split", "label": "裂分能 (Split):", "val": 13.55, "min": 13.48, "max": 13.65, "step": 0.01},
         ]
     }

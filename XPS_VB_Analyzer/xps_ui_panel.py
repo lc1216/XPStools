@@ -1,17 +1,22 @@
 """
-xps_ui_panel.py - XPS 视图与 UI 交互面板组件 (消除 tight_layout 警告·固定边距稳定排版)
+xps_ui_panel.py - XPS 视图与 UI 交互面板组件 (日志弹窗控件化·参数微调扩展放大版)
+改进重点:
+1. 将原占地巨大的底部日志文本框改为独立的 "📋 查看详细拟合日志 / 物理报告" 按钮，
+   点击弹出独立的 LogDialog 弹窗，支持全屏预览与一键复制；
+2. 释放出的所有纵向空间全部给予第 4 区参数微调卡片 (param_scroll)，大幅增加高度与可视范围；
+3. 调大峰位/峰宽调节框的字体、高度与内边距，提升手动微调的视觉与交互体验。
 """
 import numpy as np
 from PyQt6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QPushButton, QComboBox,
-    QDoubleSpinBox, QSpinBox, QGroupBox, QFormLayout, QTextEdit,
-    QScrollArea, QLabel, QSizePolicy
+    QDoubleSpinBox, QSpinBox, QGroupBox, QTextEdit,
+    QScrollArea, QLabel, QSizePolicy, QCheckBox, QDialog
 )
 from PyQt6.QtCore import Qt, pyqtSignal
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 
-# 全局中文字体支持
+# 全局字体支持
 plt.rcParams['font.sans-serif'] = [
     'Microsoft YaHei', 'SimHei', 'PingFang SC', 'Source Han Sans CN',
     'Noto Sans CJK SC', 'DejaVu Sans', 'Arial'
@@ -24,15 +29,76 @@ from xps_line_shapes import AVAILABLE_LINE_SHAPES, DEFAULT_LINE_SHAPE_NAME
 from xps_backgrounds import AVAILABLE_BACKGROUND_MODES
 
 
+# ==============================================================================
+# 0. 独立的专业日志查看器弹窗 (Log Dialog)
+# ==============================================================================
+class XPSLogDialog(QDialog):
+    def __init__(self, log_content="", parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("XPS 拟合运算日志与物理参数综合报告")
+        self.resize(750, 600)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+
+        title_lbl = QLabel("**📋 XPS 详细分析报告与拟合日志 (Log Viewer)**")
+        title_lbl.setStyleSheet("font-size: 13px; color: #0f766e;")
+        layout.addWidget(title_lbl)
+
+        self.text_edit = QTextEdit()
+        self.text_edit.setReadOnly(True)
+        self.text_edit.setFontFamily("Consolas, Courier New, 微软雅黑")
+        self.text_edit.setStyleSheet("""
+            QTextEdit {
+                background-color: #f8fafc;
+                color: #0f172a;
+                border: 1px solid #cbd5e1;
+                border-radius: 4px;
+                padding: 8px;
+                font-size: 12px;
+                line-height: 1.4;
+            }
+        """)
+        self.text_edit.setText(log_content)
+        layout.addWidget(self.text_edit)
+
+        btn_box = QHBoxLayout()
+        self.btn_copy = QPushButton("📋 复制全部日志到剪贴板")
+        self.btn_copy.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 7px 15px; border-radius: 4px;")
+        self.btn_copy.clicked.connect(self.copy_log)
+
+        btn_close = QPushButton("关闭")
+        btn_close.setStyleSheet("padding: 7px 15px;")
+        btn_close.clicked.connect(self.accept)
+
+        btn_box.addWidget(self.btn_copy)
+        btn_box.addStretch()
+        btn_box.addWidget(btn_close)
+        layout.addLayout(btn_box)
+
+    def set_log_text(self, text):
+        self.text_edit.setText(text)
+
+    def copy_log(self):
+        from PyQt6.QtWidgets import QApplication
+        QApplication.clipboard().setText(self.text_edit.toPlainText())
+        self.btn_copy.setText("✓ 已复制到剪贴板！")
+
+
+# ==============================================================================
+# 1. XPS 主操作面板组件
+# ==============================================================================
 class XPSMainPanel(QWidget):
-    # 信号：图上拖拽更新参数 (param_key, new_value)
     peak_param_dragged = pyqtSignal(str, float)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.dynamic_spinboxes = {}
-        self.drag_handles = []       # 存储画布上的可拖拽交互句柄
+        self.dynamic_fix_checkboxes = {}
+        self.drag_handles = []
         self.active_drag_target = None
+        self.current_log_text = "尚未执行拟合运算。点击【开始高精度拟合】后可在此查看完整报告。"
         self.init_panel_ui()
 
     def init_panel_ui(self):
@@ -42,10 +108,13 @@ class XPSMainPanel(QWidget):
 
         # ====================== 左侧控制面板 ======================
         left_panel = QVBoxLayout()
+        left_panel.setSpacing(8)
 
         # 第 1 步：数据加载、工程存取与电荷校正
         file_group = QGroupBox("1. 数据加载与方案存取")
         file_layout = QVBoxLayout()
+        file_layout.setSpacing(5)
+
         btn_layout = QHBoxLayout()
         self.btn_load = QPushButton("读取数据 (.xlsx/.txt/.csv)")
         self.btn_load.setStyleSheet("font-weight: bold;")
@@ -54,7 +123,6 @@ class XPSMainPanel(QWidget):
         btn_layout.addWidget(self.btn_paste)
         file_layout.addLayout(btn_layout)
 
-        # 拟合工程方案存取按钮
         session_btn_layout = QHBoxLayout()
         self.btn_save_session = QPushButton("💾 保存方案 (.json)")
         self.btn_load_session = QPushButton("📂 恢复方案 (.json)")
@@ -85,20 +153,21 @@ class XPSMainPanel(QWidget):
         file_layout.addLayout(charge_box)
 
         file_group.setLayout(file_layout)
-        left_panel.addWidget(file_group)
+        left_panel.addWidget(file_group, stretch=0)
 
-        # 第 2 步：元素周期表选择组分
+        # 第 2 步：元素选择
         elem_group = QGroupBox("2. 拟合元素与化学态选择")
         elem_layout = QVBoxLayout()
         self.btn_open_ptable = QPushButton("🔍 打开元素周期表选择拟合组分")
-        self.btn_open_ptable.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 10px; border-radius: 4px; font-size: 13px;")
+        self.btn_open_ptable.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 8px; border-radius: 4px; font-size: 13px;")
         elem_layout.addWidget(self.btn_open_ptable)
         elem_group.setLayout(elem_layout)
-        left_panel.addWidget(elem_group)
+        left_panel.addWidget(elem_group, stretch=0)
 
         # 第 3 步：区间、背景与交互调峰
         region_group = QGroupBox("3. 区间、非弹性背景与交互调峰")
-        region_layout = QFormLayout()
+        region_layout = QVBoxLayout()
+        region_layout.setSpacing(4)
 
         range_ctrl_layout = QHBoxLayout()
         self.btn_full_range = QPushButton("🔍 显示完整全谱")
@@ -111,31 +180,46 @@ class XPSMainPanel(QWidget):
 
         range_ctrl_layout.addWidget(self.btn_full_range)
         range_ctrl_layout.addWidget(self.btn_toggle_drag)
+        region_layout.addLayout(range_ctrl_layout)
+
+        def make_row(label_text, widget):
+            h_box = QHBoxLayout()
+            lbl = QLabel(label_text)
+            lbl.setFixedWidth(105)
+            h_box.addWidget(lbl)
+            h_box.addWidget(widget)
+            return h_box
 
         self.spin_range_min = QDoubleSpinBox()
         self.spin_range_min.setRange(0.0, 1500.0)
         self.spin_range_min.setDecimals(2)
+        region_layout.addLayout(make_row("Min BE (eV):", self.spin_range_min))
 
         self.spin_range_max = QDoubleSpinBox()
         self.spin_range_max.setRange(0.0, 1500.0)
         self.spin_range_max.setDecimals(2)
+        region_layout.addLayout(make_row("Max BE (eV):", self.spin_range_max))
 
         self.combo_line_shape = QComboBox()
         self.combo_line_shape.addItems(list(AVAILABLE_LINE_SHAPES.keys()))
         self.combo_line_shape.setCurrentText(DEFAULT_LINE_SHAPE_NAME)
+        region_layout.addLayout(make_row("分峰线型:", self.combo_line_shape))
 
         self.combo_bg_mode = QComboBox()
         for k in sorted(AVAILABLE_BACKGROUND_MODES.keys()):
             self.combo_bg_mode.addItem(AVAILABLE_BACKGROUND_MODES[k][0])
+        region_layout.addLayout(make_row("背景扣除模式:", self.combo_bg_mode))
 
         self.spin_bg_window = QSpinBox()
         self.spin_bg_window.setRange(1, 25)
         self.spin_bg_window.setValue(7)
+        region_layout.addLayout(make_row("端点平滑点数:", self.spin_bg_window))
 
         self.spin_bg_offset = QDoubleSpinBox()
         self.spin_bg_offset.setRange(-100000.0, 100000.0)
         self.spin_bg_offset.setSingleStep(10.0)
         self.spin_bg_offset.setValue(0.0)
+        region_layout.addLayout(make_row("背景上下平移:", self.spin_bg_offset))
 
         bg_btn_box = QHBoxLayout()
         self.btn_pick_anchor = QPushButton("🖱 开启图上点选")
@@ -148,34 +232,44 @@ class XPSMainPanel(QWidget):
         self.btn_clear_anchors.setStyleSheet("font-size: 11px; padding: 4px;")
         bg_btn_box.addWidget(self.btn_pick_anchor)
         bg_btn_box.addWidget(self.btn_clear_anchors)
+        region_layout.addLayout(bg_btn_box)
 
         self.lbl_anchor_status = QLabel("模式: 自动寻找鞍点双阶梯非弹性散射")
         self.lbl_anchor_status.setStyleSheet("font-size: 11px; color: #0f766e; font-weight: bold;")
+        region_layout.addWidget(self.lbl_anchor_status)
 
-        region_layout.addRow("快捷调控:", range_ctrl_layout)
-        region_layout.addRow("Min BE (eV):", self.spin_range_min)
-        region_layout.addRow("Max BE (eV):", self.spin_range_max)
-        region_layout.addRow("分峰线型:", self.combo_line_shape)
-        region_layout.addRow("背景扣除模式:", self.combo_bg_mode)
-        region_layout.addRow("端点平滑点数:", self.spin_bg_window)
-        region_layout.addRow("背景上下平移:", self.spin_bg_offset)
-        region_layout.addRow(bg_btn_box)
-        region_layout.addRow(self.lbl_anchor_status)
         region_group.setLayout(region_layout)
-        left_panel.addWidget(region_group)
+        left_panel.addWidget(region_group, stretch=0)
 
-        # 第 4 步：动态参数微调卡片
+        # 第 4 步：动态参数微调卡片 (大幅放大！占据大部分剩余视窗高度)
+        param_outer_group = QGroupBox("4. 峰位与半峰宽手动精确微调区 (可锁定参数)")
+        param_outer_layout = QVBoxLayout()
+        param_outer_layout.setContentsMargins(4, 6, 4, 6)
+
         self.param_scroll = QScrollArea()
         self.param_scroll.setWidgetResizable(True)
+        self.param_scroll.setMinimumHeight(240)  # 设定宽裕的基础高度
+        self.param_scroll.setStyleSheet("""
+            QScrollArea {
+                border: 1px solid #cbd5e1;
+                border-radius: 4px;
+                background-color: #ffffff;
+            }
+        """)
         self.param_container = QWidget()
         self.param_layout = QVBoxLayout(self.param_container)
-        self.param_layout.setContentsMargins(0, 0, 0, 0)
+        self.param_layout.setContentsMargins(6, 6, 6, 6)
+        self.param_layout.setSpacing(8)
         self.param_scroll.setWidget(self.param_container)
-        left_panel.addWidget(self.param_scroll)
 
-        # 第 5 步：算法求解与特色科研工具
+        param_outer_layout.addWidget(self.param_scroll)
+        param_outer_group.setLayout(param_outer_layout)
+        left_panel.addWidget(param_outer_group, stretch=1)  # stretch=1 吸收大部分纵向拓展空间
+
+        # 第 5 步：运算与高级分析 (移除冗长文本框，采用紧凑现代按钮)
         fit_group = QGroupBox("5. 执行运算与高级分析")
         fit_layout = QVBoxLayout()
+        fit_layout.setSpacing(6)
 
         algo_box = QHBoxLayout()
         lbl_algo = QLabel("拟合算法:")
@@ -189,29 +283,44 @@ class XPSMainPanel(QWidget):
         fit_layout.addLayout(algo_box)
 
         self.btn_fit = QPushButton("开始高精度拟合")
-        self.btn_fit.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 9px; border-radius: 4px;")
+        self.btn_fit.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 9px; border-radius: 4px; font-size: 13px;")
 
         tool_btn_layout = QHBoxLayout()
         self.btn_export = QPushButton("导出拟合数据 / 物理报告")
-        self.btn_export.setStyleSheet("background-color: #059669; color: white; font-weight: bold; padding: 8px; border-radius: 4px;")
+        self.btn_export.setStyleSheet("background-color: #059669; color: white; font-weight: bold; padding: 7px; border-radius: 4px;")
 
         self.btn_auger_calc = QPushButton("⚛ 俄歇参数计算器")
-        self.btn_auger_calc.setStyleSheet("background-color: #7c3aed; color: white; font-weight: bold; padding: 8px; border-radius: 4px;")
+        self.btn_auger_calc.setStyleSheet("background-color: #7c3aed; color: white; font-weight: bold; padding: 7px; border-radius: 4px;")
         tool_btn_layout.addWidget(self.btn_export)
         tool_btn_layout.addWidget(self.btn_auger_calc)
 
-        self.result_text = QTextEdit()
-        self.result_text.setReadOnly(True)
+        # 核心改造: 用现代按钮取代原来塞满屏幕的 QTextEdit
+        self.btn_show_log = QPushButton("📋 查看详细拟合日志 / 物理报告")
+        self.btn_show_log.setStyleSheet("""
+            QPushButton {
+                background-color: #f1f5f9;
+                color: #0f766e;
+                font-weight: bold;
+                padding: 7px;
+                border: 1px solid #99f6e4;
+                border-radius: 4px;
+                font-size: 12px;
+            }
+            QPushButton:hover {
+                background-color: #ccfbf1;
+            }
+        """)
+        self.btn_show_log.clicked.connect(self.open_log_dialog)
 
         fit_layout.addWidget(self.btn_fit)
         fit_layout.addLayout(tool_btn_layout)
-        fit_layout.addWidget(self.result_text)
+        fit_layout.addWidget(self.btn_show_log)
         fit_group.setLayout(fit_layout)
-        left_panel.addWidget(fit_group)
+        left_panel.addWidget(fit_group, stretch=0)
 
         left_widget = QWidget()
         left_widget.setLayout(left_panel)
-        left_widget.setFixedWidth(390)
+        left_widget.setFixedWidth(415)
         main_layout.addWidget(left_widget, stretch=0)
 
         # ====================== 右侧图谱展示区 ======================
@@ -233,7 +342,6 @@ class XPSMainPanel(QWidget):
         """)
         right_panel.addWidget(self.banner_info, stretch=0)
 
-        # 双行联动子图
         self.figure, (self.ax_main, self.ax_res) = plt.subplots(
             2, 1, figsize=(7.5, 5.8), dpi=100,
             gridspec_kw={'height_ratios': [4, 1.2], 'hspace': 0.08},
@@ -242,7 +350,6 @@ class XPSMainPanel(QWidget):
         self.canvas = FigureCanvas(self.figure)
         self.canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         
-        # 注册鼠标交互事件 (用于拖拽峰位与峰宽)
         self.canvas.mpl_connect('button_press_event', self.on_mouse_press)
         self.canvas.mpl_connect('motion_notify_event', self.on_mouse_motion)
         self.canvas.mpl_connect('button_release_event', self.on_mouse_release)
@@ -254,10 +361,12 @@ class XPSMainPanel(QWidget):
         main_layout.addWidget(right_widget, stretch=1)
 
     # ==========================================================================
-    # 动态参数卡片构建与存取
+    # 动态参数卡片构建 (调大视觉输入框、间隙和高度)
     # ==========================================================================
     def rebuild_parameter_cards(self, active_selection):
         self.dynamic_spinboxes.clear()
+        self.dynamic_fix_checkboxes.clear()
+
         while self.param_layout.count():
             item = self.param_layout.takeAt(0)
             widget = item.widget()
@@ -270,19 +379,69 @@ class XPSMainPanel(QWidget):
                 if key not in mod.SPECIES_DEFINITIONS: continue
                 spec = mod.SPECIES_DEFINITIONS[key]
                 grp = QGroupBox(f"{sym} - {spec['name']}")
-                form = QFormLayout()
-                for p in spec["params"]:
+                grp.setStyleSheet("""
+                    QGroupBox {
+                        font-weight: bold;
+                        border: 1px solid #94a3b8;
+                        border-radius: 5px;
+                        margin-top: 8px;
+                        padding-top: 10px;
+                        background-color: #fafafa;
+                    }
+                    QGroupBox::title {
+                        subcontrol-origin: margin;
+                        left: 10px;
+                        padding: 0 4px;
+                    }
+                """)
+                vbox = QVBoxLayout()
+                vbox.setSpacing(7)
+
+                for p in spec.get("params", []):
+                    row_box = QHBoxLayout()
+                    lbl = QLabel(p["label"])
+                    lbl.setMinimumWidth(150)
+                    lbl.setStyleSheet("font-size: 12px; color: #1e293b;")
+
                     sp = QDoubleSpinBox()
                     sp.setRange(p["min"], p["max"])
-                    sp.setSingleStep(p["step"])
+                    sp.setSingleStep(p.get("step", 0.05))
                     sp.setValue(p["val"])
-                    form.addRow(p["label"], sp)
-                    self.dynamic_spinboxes[f"{sym}_{key}_{p['id']}"] = sp
-                grp.setLayout(form)
+                    sp.setDecimals(2)
+                    sp.setMinimumHeight(28)  # 调高输入框，更易点击
+                    sp.setStyleSheet("font-size: 12px; font-weight: bold; padding: 2px 4px;")
+
+                    full_param_key = f"{sym}_{key}_{p['id']}"
+
+                    chk_fix = QCheckBox("锁定")
+                    chk_fix.setToolTip(f"勾选后，拟合时将该参数严格固定为此数值 ({p['label']})")
+                    chk_fix.setStyleSheet("font-size: 11px; color: #b45309; font-weight: bold; margin-left: 4px;")
+
+                    def make_fix_toggle_callback(spin_box):
+                        return lambda checked: spin_box.setStyleSheet(
+                            "background-color: #fef3c7; color: #92400e; font-weight: bold; font-size: 12px; padding: 2px 4px;"
+                            if checked else "font-size: 12px; font-weight: bold; padding: 2px 4px;"
+                        )
+                    chk_fix.toggled.connect(make_fix_toggle_callback(sp))
+
+                    row_box.addWidget(lbl)
+                    row_box.addWidget(sp, stretch=1)
+                    row_box.addWidget(chk_fix)
+                    vbox.addLayout(row_box)
+
+                    self.dynamic_spinboxes[full_param_key] = sp
+                    self.dynamic_fix_checkboxes[full_param_key] = chk_fix
+
+                grp.setLayout(vbox)
                 self.param_layout.addWidget(grp)
+
+        self.param_layout.addStretch()
 
     def get_parameter_values(self):
         return {k: sp.value() for k, sp in self.dynamic_spinboxes.items()}
+
+    def get_fixed_flags(self):
+        return {k: chk.isChecked() for k, chk in self.dynamic_fix_checkboxes.items()}
 
     def set_parameter_values(self, val_dict):
         for k, val in val_dict.items():
@@ -291,8 +450,24 @@ class XPSMainPanel(QWidget):
                 self.dynamic_spinboxes[k].setValue(float(val))
                 self.dynamic_spinboxes[k].blockSignals(False)
 
+    def set_fixed_flags(self, fix_dict):
+        for k, is_fixed in fix_dict.items():
+            if k in self.dynamic_fix_checkboxes:
+                self.dynamic_fix_checkboxes[k].setChecked(bool(is_fixed))
+
     # ==========================================================================
-    # 图上交互式拖拽峰位与峰宽引擎
+    # 日志弹窗接口
+    # ==========================================================================
+    def open_log_dialog(self):
+        dlg = XPSLogDialog(self.current_log_text, parent=self)
+        dlg.exec()
+
+    def set_log_text(self, text):
+        """兼容主程序更新日志文本"""
+        self.current_log_text = text
+
+    # ==========================================================================
+    # 图上交互式拖拽峰位与峰宽
     # ==========================================================================
     def on_drag_mode_toggled(self, checked):
         if checked:
@@ -304,7 +479,6 @@ class XPSMainPanel(QWidget):
         self.canvas.draw()
 
     def render_drag_handles(self, fit_x, fit_y):
-        """在主图上为每个活动的组分绘制峰位 (圆点) 与半峰宽 (菱形方块) 拖拽手柄"""
         self.drag_handles.clear()
         if not self.btn_toggle_drag.isChecked() or not self.dynamic_spinboxes:
             return
@@ -320,14 +494,12 @@ class XPSMainPanel(QWidget):
 
             y_handle = y_max * 0.75
 
-            # 1. 峰位中心句柄 (圆形，拖动改变 pos)
             dot_pos = self.ax_main.scatter(
                 [pos_val], [y_handle], color='#e11d48', s=70, marker='o',
                 zorder=7, edgecolors='white', linewidth=1.5
             )
             line_pos = self.ax_main.axvline(pos_val, color='#e11d48', linestyle=':', alpha=0.5, zorder=6)
 
-            # 2. 峰宽控制句柄 (位于 pos - FWHM/2，方块，拖动改变 FWHM)
             half_x = pos_val - (fwhm_val / 2.0)
             dot_fwhm = self.ax_main.scatter(
                 [half_x], [y_handle * 0.5], color='#2563eb', s=55, marker='s',
@@ -335,22 +507,12 @@ class XPSMainPanel(QWidget):
             )
 
             self.drag_handles.append({
-                "type": "pos",
-                "param_id": key,
-                "x": pos_val,
-                "y": y_handle,
-                "fwhm_key": fwhm_key,
-                "artist_dot": dot_pos,
-                "artist_line": line_pos
+                "type": "pos", "param_id": key, "x": pos_val, "y": y_handle,
+                "fwhm_key": fwhm_key, "artist_dot": dot_pos, "artist_line": line_pos
             })
             self.drag_handles.append({
-                "type": "fwhm",
-                "param_id": fwhm_key,
-                "pos_key": key,
-                "x": half_x,
-                "y": y_handle * 0.5,
-                "artist_dot": dot_fwhm,
-                "artist_line": None
+                "type": "fwhm", "param_id": fwhm_key, "pos_key": key,
+                "x": half_x, "y": y_handle * 0.5, "artist_dot": dot_fwhm, "artist_line": None
             })
 
     def on_mouse_press(self, event):
@@ -396,7 +558,7 @@ class XPSMainPanel(QWidget):
         self.active_drag_target = None
 
     # ==========================================================================
-    # 渲染接口 (使用 subplots_adjust 替代 tight_layout 消除警告)
+    # 渲染接口 (纯文本防乱码指标徽章)
     # ==========================================================================
     def render_preview(self, fit_x, fit_y, fit_bg, custom_anchors, is_full_spectrum, show_anchors=False):
         self.ax_main.clear()
@@ -459,10 +621,12 @@ class XPSMainPanel(QWidget):
         self.ax_main.set_yticks([])
         self.ax_main.tick_params(labelbottom=False)
 
-        stat_badge = f"$R^2 = {r_squared:.5f}$\n$\\chi^2_\\nu = {red_chi_squared:.3f}$"
+        # 纯文本格式输出右上角统计指标，杜绝反斜杠乱码
+        stat_badge = f"R² = {r_squared:.5f}\nReduced χ² = {red_chi_squared:.3f}"
         self.ax_main.text(
             0.98, 0.95, stat_badge, transform=self.ax_main.transAxes,
-            fontsize=10.5, verticalalignment='top', horizontalalignment='right',
+            fontsize=10.0, fontweight='bold', color='#1e293b',
+            verticalalignment='top', horizontalalignment='right',
             bbox=dict(boxstyle='round,pad=0.45', facecolor='#f8fafc', edgecolor='#cbd5e1', alpha=0.92)
         )
 

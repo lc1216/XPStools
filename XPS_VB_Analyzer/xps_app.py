@@ -1,5 +1,5 @@
 """
-xps_app.py - XPS 多元素自动分峰分析系统 (中枢调度控制器)
+xps_app.py - XPS 多元素自动分峰分析系统 (中枢调度控制器·支持参数锁定完整版)
 """
 import sys
 import json
@@ -20,7 +20,7 @@ from auger_dialog import AugerParameterDialog
 class XPSFitterApp(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("XPS 多元素自动分峰分析系统 (工程方案存取·交互拖拽调峰·俄歇参数版)")
+        self.setWindowTitle("XPS 多元素自动分峰分析系统 (工程方案存取·交互拖拽调峰·参数锁定版)")
         self.resize(1440, 930)
 
         self.loaded_datasets = []
@@ -75,7 +75,7 @@ class XPSFitterApp(QMainWindow):
         self.ui.btn_auger_calc.clicked.connect(self.open_auger_calculator)
 
     # ==========================================================================
-    # 拟合方案工程保存与恢复 (JSON Session Engine)
+    # 拟合方案工程保存与恢复 (JSON Session Engine 支持锁定状态)
     # ==========================================================================
     def save_fitting_session(self):
         if not self.active_selection:
@@ -86,9 +86,10 @@ class XPSFitterApp(QMainWindow):
         if not file_path: return
 
         session_data = {
-            "version": "2.0",
+            "version": "2.1",
             "active_selection": self.active_selection,
             "param_values": self.ui.get_parameter_values(),
+            "fixed_flags": self.ui.get_fixed_flags(),   # 保存锁定状态
             "range_min": float(self.ui.spin_range_min.value()),
             "range_max": float(self.ui.spin_range_max.value()),
             "charge_shift": float(self.ui.spin_charge_shift.value()),
@@ -102,7 +103,7 @@ class XPSFitterApp(QMainWindow):
         try:
             with open(file_path, 'w', encoding='utf-8') as f:
                 json.dump(session_data, f, ensure_ascii=False, indent=2)
-            QMessageBox.information(self, "保存成功", "XPS 拟合方案已成功存档！")
+            QMessageBox.information(self, "保存成功", "XPS 拟合方案及参数锁定状态已成功存档！")
         except Exception as e:
             QMessageBox.critical(self, "保存失败", f"导出方案文件发生异常:\n{str(e)}")
 
@@ -114,12 +115,11 @@ class XPSFitterApp(QMainWindow):
             with open(file_path, 'r', encoding='utf-8') as f:
                 s = json.load(f)
 
-            # 恢复所选元素体系与参数卡片
             self.active_selection = s.get("active_selection", {})
             self.rebuild_active_system()
 
-            # 恢复参数值与区间背景
             self.ui.set_parameter_values(s.get("param_values", {}))
+            self.ui.set_fixed_flags(s.get("fixed_flags", {}))   # 恢复锁定状态
 
             self.ui.spin_range_min.setValue(s.get("range_min", self.ui.spin_range_min.value()))
             self.ui.spin_range_max.setValue(s.get("range_max", self.ui.spin_range_max.value()))
@@ -134,33 +134,25 @@ class XPSFitterApp(QMainWindow):
             self.custom_bg_anchors = [tuple(p) for p in s.get("custom_bg_anchors", [])]
 
             self.update_region()
-            QMessageBox.information(self, "加载成功", "拟合方案已完整还原至当前工作区！")
+            QMessageBox.information(self, "加载成功", "拟合方案及锁定状态已完整还原！")
         except Exception as e:
             QMessageBox.critical(self, "加载失败", f"方案文件解析异常:\n{str(e)}")
 
-    # ==========================================================================
-    # 俄歇参数计算器调度
-    # ==========================================================================
     def open_auger_calculator(self):
-        # 优先提取当前拟合第一主峰结合能初值
         cand_be = None
         for k, sp in self.ui.dynamic_spinboxes.items():
             if k.endswith("_pos"):
                 cand_be = sp.value()
                 break
-
         dlg = AugerParameterDialog(current_be=cand_be, parent=self)
         dlg.exec()
 
     def on_peak_dragged(self, param_id, new_val):
         self.update_region()
 
-    # ==========================================================================
-    # 状态更新与能区调度
-    # ==========================================================================
     def rebuild_active_system(self):
         if not self.active_selection:
-            self.ui.set_banner("<b>当前状态:</b> 未选择拟合元素组分（展示完整数据全谱）。请点击上方【打开元素周期表】选择分峰元素。", is_active=False)
+            self.ui.set_banner("**当前状态:** 未选择拟合元素组分。请点击上方【打开元素周期表】选择分峰元素。", is_active=False)
             self.ui.btn_fit.setEnabled(False)
             self.ui.btn_fit.setToolTip("请先在上方打开元素周期表勾选拟合元素与化学态！")
             self.ui.rebuild_parameter_cards({})
@@ -179,12 +171,12 @@ class XPSFitterApp(QMainWindow):
             mod = ALL_ELEMENT_MODULES.get(sym)
             if not mod: continue
             names = [mod.SPECIES_DEFINITIONS[k]["name"] for k in keys if k in mod.SPECIES_DEFINITIONS]
-            info_parts.append(f"<b>【{sym}】</b> {', '.join(names)}")
+            info_parts.append(f"**【{sym}】** {', '.join(names)}")
             d_min, d_max = mod.DEFAULT_RANGE
             min_list.append(d_min)
             max_list.append(d_max)
 
-        self.ui.set_banner("<b>当前分析组分与化学态:</b> " + " &nbsp;|&nbsp; ".join(info_parts), is_active=True)
+        self.ui.set_banner("**当前分析组分与化学态:** " + "  |  ".join(info_parts), is_active=True)
 
         if min_list and max_list:
             self.ui.spin_range_min.blockSignals(True)
@@ -415,6 +407,7 @@ class XPSFitterApp(QMainWindow):
             selected_shape = self.ui.combo_line_shape.currentText()
             bg_mode_text = self.ui.combo_bg_mode.currentText()
             param_vals = self.ui.get_parameter_values()
+            fixed_flags = self.ui.get_fixed_flags()  # 提取参数锁定字典
             shift = self.ui.spin_charge_shift.value()
             selected_algo = self.ui.combo_algorithm.currentData()
 
@@ -424,7 +417,8 @@ class XPSFitterApp(QMainWindow):
                 line_shape_name=selected_shape,
                 bg_mode_name=bg_mode_text,
                 charge_shift=shift,
-                algorithm=selected_algo
+                algorithm=selected_algo,
+                fixed_flags_dict=fixed_flags        # 传给拟合引擎实现参数固定
             )
 
             self.last_fit_context = res["fit_context"]
@@ -434,7 +428,7 @@ class XPSFitterApp(QMainWindow):
                 res["y_total"], res["peaks_plot"], res["legend_handles"],
                 res["residuals"], res["r_squared"], res["red_chi_squared"]
             )
-            self.ui.result_text.setText(res["report_text"])
+            self.ui.set_log_text(res["report_text"])
 
         except Exception as e:
             QMessageBox.critical(self, "拟合未收敛", f"优化未收敛，请调整参数初值或切换算法引擎。\n错误详情: {str(e)}")
