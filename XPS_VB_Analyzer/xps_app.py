@@ -4,17 +4,24 @@ xps_app.py - XPS 多元素自动分峰分析系统 (中枢调度控制器·支�
 import sys
 import json
 import numpy as np
+from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication, QMainWindow, QFileDialog, QMessageBox, QInputDialog
 
 from periodic_table_dialog import PeriodicTableDialog
 from xps_backgrounds import calculate_background
 from xps_exporter import export_fitting_results
 from xps_importer import get_supported_file_filters, import_datasets_from_file, import_datasets_from_clipboard
-from xps_database import ALL_ELEMENT_MODULES
+from xps_database import ALL_ELEMENT_MODULES, selection_analysis_window, selection_window_span
+from xps_database.quantification import DEFAULT_RSF
+from xps_database.validate import format_report, validate_database
 
-from xps_fit_engine import execute_xps_fit
+from xps_fit_engine import execute_xps_fit, MIN_FIT_POINTS, SUPPORTED_SPECIES_TYPES
 from xps_ui_panel import XPSMainPanel
+from ui_theme import apply_theme
 from auger_dialog import AugerParameterDialog
+
+# 并集窗口宽于该值时，所选组分很可能分属不同能区（单一连续窗口拟合不适用）
+MULTI_REGION_WARN_SPAN_EV = 300.0
 
 
 class XPSFitterApp(QMainWindow):
@@ -34,12 +41,38 @@ class XPSFitterApp(QMainWindow):
 
         self.active_selection = {}
         self.custom_bg_anchors = []
+        self.data_errors = self.run_database_selfcheck()
 
+        apply_theme(QApplication.instance())
         self.ui = XPSMainPanel(self)
         self.setCentralWidget(self.ui)
 
         self.bind_events()
         self.rebuild_active_system()
+        if self.data_errors:
+            # 事件循环起来之后再弹窗，避免在 __init__ 里阻塞构造
+            QTimer.singleShot(0, self._warn_database_errors)
+
+    def run_database_selfcheck(self):
+        """
+        启动自检元素库契约（未知 type / 缺参数 / 父峰不存在 …）。
+
+        这类问题不会抛异常，只会让结果**静默出错**（例如物种退化为单峰、定量归并错误），
+        所以必须在开始拟合之前暴露出来；有错误时禁用拟合按钮。
+        """
+        errors, warnings = validate_database(
+            modules=ALL_ELEMENT_MODULES,
+            supported_types=SUPPORTED_SPECIES_TYPES,
+            rsf=DEFAULT_RSF,
+        )
+        self.data_warnings = warnings
+        return errors
+
+    def _warn_database_errors(self):
+        QMessageBox.critical(
+            self, "元素数据库自检未通过",
+            format_report(self.data_errors, []) +
+            "\n\n为避免产生错误的拟合/定量结果，【开始高精度拟合】已被禁用。")
 
     def bind_events(self):
         # 数据加载与工程存取
@@ -152,7 +185,8 @@ class XPSFitterApp(QMainWindow):
 
     def rebuild_active_system(self):
         if not self.active_selection:
-            self.ui.set_banner("**当前状态:** 未选择拟合元素组分。请点击上方【打开元素周期表】选择分峰元素。", is_active=False)
+            self.ui.set_banner("<b>当前状态:</b> 未选择拟合元素组分。请点击上方【打开元素周期表】选择分峰元素。", is_active=False)
+            self.ui.set_banner_warning("")
             self.ui.btn_fit.setEnabled(False)
             self.ui.btn_fit.setToolTip("请先在上方打开元素周期表勾选拟合元素与化学态！")
             self.ui.rebuild_parameter_cards({})
@@ -163,42 +197,41 @@ class XPSFitterApp(QMainWindow):
                 self.update_region()
             return
 
-        self.ui.btn_fit.setEnabled(True)
-        self.ui.btn_fit.setToolTip("")
+        self.ui.btn_fit.setEnabled(not self.data_errors)
+        self.ui.btn_fit.setToolTip(
+            "元素数据库自检未通过，拟合已禁用；详见启动时的提示。" if self.data_errors else "")
 
-        info_parts, min_list, max_list = [], [], []
+        info_parts = []
         for sym, keys in self.active_selection.items():
             mod = ALL_ELEMENT_MODULES.get(sym)
             if not mod: continue
             names = [mod.SPECIES_DEFINITIONS[k]["name"] for k in keys if k in mod.SPECIES_DEFINITIONS]
-            info_parts.append(f"**【{sym}】** {', '.join(names)}")
-            d_min, d_max = mod.DEFAULT_RANGE
-            min_list.append(d_min)
-            max_list.append(d_max)
+            info_parts.append(f"<b>【{sym}】</b> {', '.join(names)}")
 
-        self.ui.set_banner("**当前分析组分与化学态:** " + "  |  ".join(info_parts), is_active=True)
+        self.ui.set_banner("<b>当前分析组分与化学态:</b> " + "  |  ".join(info_parts), is_active=True)
 
-        if min_list and max_list:
-            self.ui.spin_range_min.blockSignals(True)
-            self.ui.spin_range_max.blockSignals(True)
-            self.ui.spin_range_min.setValue(min(min_list))
-            self.ui.spin_range_max.setValue(max(max_list))
-            self.ui.spin_range_min.blockSignals(False)
-            self.ui.spin_range_max.blockSignals(False)
+        # 窗口按所选物种所在能区解析: 同能区沿用专家 DEFAULT_RANGE，跨能区以物种为准
+        window = selection_analysis_window(self.active_selection, ALL_ELEMENT_MODULES)
+        if window:
+            self._apply_range(window[0], window[1])
 
         self.ui.rebuild_parameter_cards(self.active_selection)
         self.update_region()
+
+    def _apply_range(self, lo, hi):
+        """写入 Min/Max BE 上下限（屏蔽信号，避免中途触发重复的背景重算）。"""
+        self.ui.spin_range_min.blockSignals(True)
+        self.ui.spin_range_max.blockSignals(True)
+        self.ui.spin_range_min.setValue(float(lo))
+        self.ui.spin_range_max.setValue(float(hi))
+        self.ui.spin_range_min.blockSignals(False)
+        self.ui.spin_range_max.blockSignals(False)
 
     def reset_to_full_range(self):
         if self.raw_x is None or len(self.raw_x) == 0: return
         d_min = float(np.floor(np.min(self.raw_x)))
         d_max = float(np.ceil(np.max(self.raw_x)))
-        self.ui.spin_range_min.blockSignals(True)
-        self.ui.spin_range_max.blockSignals(True)
-        self.ui.spin_range_min.setValue(d_min)
-        self.ui.spin_range_max.setValue(d_max)
-        self.ui.spin_range_min.blockSignals(False)
-        self.ui.spin_range_max.blockSignals(False)
+        self._apply_range(d_min, d_max)
         self.update_region()
 
     def apply_charge_correction(self):
@@ -281,8 +314,14 @@ class XPSFitterApp(QMainWindow):
 
         d_min = float(np.floor(np.min(self.raw_x)))
         d_max = float(np.ceil(np.max(self.raw_x)))
+        d_min = float(np.floor(np.min(self.raw_x)))
+        d_max = float(np.ceil(np.max(self.raw_x)))
+        self.ui.spin_range_min.blockSignals(True)
+        self.ui.spin_range_max.blockSignals(True)
         self.ui.spin_range_min.setRange(min(0.0, d_min - 50.0), max(1500.0, d_max + 50.0))
         self.ui.spin_range_max.setRange(min(0.0, d_min - 50.0), max(1500.0, d_max + 50.0))
+        self.ui.spin_range_min.blockSignals(False)
+        self.ui.spin_range_max.blockSignals(False)
 
         cur_min = self.ui.spin_range_min.value()
         cur_max = self.ui.spin_range_max.value()
@@ -292,6 +331,24 @@ class XPSFitterApp(QMainWindow):
         self.custom_bg_anchors.clear()
         self.update_region()
 
+    def window_warning(self, n_points, min_be, max_be):
+        """当前区间不可用时的可见提示（空字符串表示无问题）。"""
+        if n_points < MIN_FIT_POINTS:
+            if self.raw_x is not None and len(self.raw_x) > 0:
+                data_lo = float(np.min(self.raw_x))
+                data_hi = float(np.max(self.raw_x))
+                return (f"当前区间 {min_be:.1f}~{max_be:.1f} eV 内仅 {n_points} 个数据点"
+                        f"（至少需 {MIN_FIT_POINTS} 个）；数据实际覆盖 "
+                        f"{data_lo:.1f}~{data_hi:.1f} eV，请调整 Min/Max BE 或核对所选物种能区。")
+            return (f"当前区间 {min_be:.1f}~{max_be:.1f} eV 内仅 {n_points} 个数据点"
+                    f"（至少需 {MIN_FIT_POINTS} 个）。")
+        if self.active_selection:
+            span = selection_window_span(self.active_selection, ALL_ELEMENT_MODULES)
+            if span > MULTI_REGION_WARN_SPAN_EV:
+                return (f"所选组分跨度约 {span:.0f} eV，应分属不同能区；"
+                        "当前版本只支持单一连续窗口拟合，建议分批选择同一能区的组分。")
+        return ""
+
     def update_region(self):
         if self.raw_x is None: return
         min_be, max_be = self.ui.spin_range_min.value(), self.ui.spin_range_max.value()
@@ -299,7 +356,9 @@ class XPSFitterApp(QMainWindow):
         self.fit_x = np.asarray(self.raw_x[mask], dtype=np.float64)
         self.fit_y = np.asarray(self.raw_y[mask], dtype=np.float64)
 
-        if len(self.fit_x) > 5:
+        self.ui.set_banner_warning(self.window_warning(len(self.fit_x), min_be, max_be))
+
+        if len(self.fit_x) >= MIN_FIT_POINTS:
             win = self.ui.spin_bg_window.value()
             off = float(self.ui.spin_bg_offset.value())
             bg_mode_idx = self.ui.combo_bg_mode.currentIndex()
@@ -401,7 +460,26 @@ class XPSFitterApp(QMainWindow):
             QMessageBox.warning(self, "提示", "当前未选择拟合元素！\n请先点击【打开元素周期表选择拟合组分】配置分析物种。")
             return
 
-        if self.fit_x is None or len(self.fit_x) < 10: return
+        if self.raw_x is None or len(self.raw_x) == 0:
+            QMessageBox.warning(
+                self, "尚未加载数据",
+                "还没有可用于拟合的数据。\n请先点击【读取数据 (.xlsx/.txt/.csv)】或【粘贴剪贴板】载入 XPS 光电子能谱。")
+            return
+
+        n_points = 0 if self.fit_x is None else len(self.fit_x)
+        if n_points < MIN_FIT_POINTS:
+            min_be = self.ui.spin_range_min.value()
+            max_be = self.ui.spin_range_max.value()
+            data_lo = float(np.min(self.raw_x))
+            data_hi = float(np.max(self.raw_x))
+            QMessageBox.warning(
+                self, "拟合区间内数据点不足",
+                f"当前拟合区间 {min_be:.2f} ~ {max_be:.2f} eV 内只有 {n_points} 个数据点，"
+                f"至少需要 {MIN_FIT_POINTS} 个，无法进行分峰拟合。\n\n"
+                f"数据实际覆盖 {data_lo:.1f} ~ {data_hi:.1f} eV。\n"
+                "请调整 Min/Max BE；若刚选择了新元素，请确认所选化学态所在能区与该数据一致"
+                "（例如 Ce 3d 与 Ce 4d 分属两个能区）。")
+            return
 
         try:
             selected_shape = self.ui.combo_line_shape.currentText()

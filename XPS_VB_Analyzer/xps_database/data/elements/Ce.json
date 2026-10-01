@@ -1,0 +1,356 @@
+{
+  "symbol": "Ce",
+  "name": "Cerium (铈·含4d与3d)",
+  "notes": "xps_database/elements/ce.py - Ce (铈) 专属物理规范 (包含 Ce 4d 纯净抗干扰体系与 Ce 3d 经典体系)\n\n规范说明:\n1. Ce 4d 能区 (102.0 ~ 128.0 eV):\n   - 极其适用于含 Co (如 CoFe 普鲁士蓝 PBA)、Ni 等严重覆盖 Ce 3d 俄歇区间的复杂体系；\n   - 4d 自旋-轨道裂分能: ~3.15 eV (面积比 4d3/2 : 4d5/2 锁定为 2:3)；\n   - Ce3+ 4d 双峰: 4d5/2 位于 ~108.5 eV；\n   - Ce4+ 4d 双峰: 4d5/2 位于 ~110.8 eV；\n   - Ce4+ 特征指纹伴峰: 位于 ~122.2 eV (单电子电荷转移关联态，Ce4+ 判据)。\n\n2. Ce 3d 能区 (875.0 ~ 928.0 eV):\n   - 经典的 5 对自旋双峰 Burroughs 关联模型。",
+  "default_range": [
+    102.0,
+    128.0
+  ],
+  "species": {
+    "Ce3+_4d": {
+      "name": "Ce3+ 4d 双峰 (~108.5 eV)",
+      "grid_pos": [
+        0,
+        0
+      ],
+      "type": "doublet_d",
+      "line": "4d",
+      "category": "Ce_state",
+      "branching_ratio": 0.6667,
+      "ck_broadening": 1.1,
+      "color": [
+        "#059669",
+        "#34d399"
+      ],
+      "label_tex": "{pos:.2f} (Ce3+ 4d)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "Ce3+ 4d5/2 初值 (eV):",
+          "val": 108.5,
+          "min": 107.5,
+          "max": 109.5,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "Ce3+ 4d FWHM (eV):",
+          "val": 2.2,
+          "min": 1.2,
+          "max": 3.5,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "4d 裂分能 (Split):",
+          "val": 3.15,
+          "min": 3.0,
+          "max": 3.35,
+          "step": 0.01
+        }
+      ]
+    },
+    "Ce4+_4d": {
+      "name": "Ce4+ 4d 双峰 (~110.8 eV)",
+      "grid_pos": [
+        0,
+        1
+      ],
+      "type": "doublet_d",
+      "line": "4d",
+      "category": "Ce_state",
+      "branching_ratio": 0.6667,
+      "ck_broadening": 1.1,
+      "color": [
+        "#0284c7",
+        "#38bdf8"
+      ],
+      "label_tex": "{pos:.2f} (Ce4+ 4d)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "Ce4+ 4d5/2 初值 (eV):",
+          "val": 110.8,
+          "min": 109.8,
+          "max": 111.8,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "Ce4+ 4d FWHM (eV):",
+          "val": 2.3,
+          "min": 1.2,
+          "max": 3.5,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "4d 裂分能 (Split):",
+          "val": 3.15,
+          "min": 3.0,
+          "max": 3.35,
+          "step": 0.01
+        }
+      ]
+    },
+    "Ce4+_4d_sat": {
+      "name": "Ce4+ 4d 指纹伴峰 (~122.2 eV)",
+      "grid_pos": [
+        0,
+        2
+      ],
+      "type": "singlet",
+      "line": "4d",
+      "parent_key": "Ce4+_4d",
+      "category": "Ce_sat",
+      "color": [
+        "#4338ca",
+        "#818cf8"
+      ],
+      "label_tex": "{pos:.2f} (Ce4+ 4d Sat)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "Ce4+ 4d 伴峰初值 (eV):",
+          "val": 122.2,
+          "min": 120.8,
+          "max": 123.5,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "伴峰 FWHM (eV):",
+          "val": 2.8,
+          "min": 1.5,
+          "max": 4.5,
+          "step": 0.05
+        }
+      ]
+    },
+    "Ce3+_3d_v0_u0": {
+      "name": "Ce3+ 3d v0/u0 双峰 (~880.6 eV)",
+      "grid_pos": [
+        1,
+        0
+      ],
+      "type": "doublet_d_ce",
+      "line": "3d",
+      "category": "Ce_state",
+      "branching_ratio": 0.7,
+      "ck_broadening": 1.05,
+      "color": [
+        "#047857",
+        "#6ee7b7"
+      ],
+      "suffix_v": " (v0, 3d5/2)",
+      "suffix_u": " (u0, 3d3/2)",
+      "label_tex": "{pos:.2f} (v0/u0)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "Ce3+ v0 初值 (eV):",
+          "val": 880.6,
+          "min": 879.6,
+          "max": 881.5,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "Ce3+ v0 FWHM (eV):",
+          "val": 2.1,
+          "min": 1.2,
+          "max": 3.2,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "3d 裂分能 (Split):",
+          "val": 18.5,
+          "min": 18.2,
+          "max": 18.8,
+          "step": 0.01
+        }
+      ]
+    },
+    "Ce4+_3d_v_u": {
+      "name": "Ce4+ 3d v/u 主态双峰 (~882.5 eV)",
+      "grid_pos": [
+        1,
+        1
+      ],
+      "type": "doublet_d_ce",
+      "line": "3d",
+      "category": "Ce_state",
+      "branching_ratio": 0.75,
+      "ck_broadening": 1.05,
+      "color": [
+        "#0369a1",
+        "#7dd3fc"
+      ],
+      "suffix_v": " (v, 3d5/2)",
+      "suffix_u": " (u, 3d3/2)",
+      "label_tex": "{pos:.2f} (v/u)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "Ce4+ v 初值 (eV):",
+          "val": 882.5,
+          "min": 881.5,
+          "max": 883.5,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "Ce4+ v FWHM (eV):",
+          "val": 2.1,
+          "min": 1.2,
+          "max": 3.0,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "3d 裂分能 (Split):",
+          "val": 18.5,
+          "min": 18.2,
+          "max": 18.8,
+          "step": 0.01
+        }
+      ]
+    },
+    "Ce3+_3d_vprime_uprime": {
+      "name": "Ce3+ 3d v'/u' 激发态 (~885.5 eV)",
+      "grid_pos": [
+        1,
+        2
+      ],
+      "type": "doublet_d_ce",
+      "line": "3d",
+      "category": "Ce_state",
+      "branching_ratio": 0.7,
+      "ck_broadening": 1.05,
+      "color": [
+        "#d97706",
+        "#fbbf24"
+      ],
+      "suffix_v": " (v', 3d5/2)",
+      "suffix_u": " (u', 3d3/2)",
+      "label_tex": "{pos:.2f} (v\\'/u\\')",
+      "params": [
+        {
+          "id": "pos",
+          "label": "Ce3+ v' 初值 (eV):",
+          "val": 885.5,
+          "min": 884.5,
+          "max": 886.5,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "Ce3+ v' FWHM (eV):",
+          "val": 2.3,
+          "min": 1.2,
+          "max": 3.2,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "3d 裂分能 (Split):",
+          "val": 18.5,
+          "min": 18.2,
+          "max": 18.8,
+          "step": 0.01
+        }
+      ]
+    },
+    "Ce4+_3d_vmult_umult": {
+      "name": "Ce4+ 3d v''/u'' 杂化态 (~888.8 eV)",
+      "grid_pos": [
+        2,
+        0
+      ],
+      "type": "doublet_d_ce",
+      "line": "3d",
+      "category": "Ce_state",
+      "branching_ratio": 0.75,
+      "ck_broadening": 1.05,
+      "color": [
+        "#0891b2",
+        "#67e8f9"
+      ],
+      "suffix_v": " (v'', 3d5/2)",
+      "suffix_u": " (u'', 3d3/2)",
+      "label_tex": "{pos:.2f} (v\\'\\'/u\\'\\')",
+      "params": [
+        {
+          "id": "pos",
+          "label": "Ce4+ v'' 初值 (eV):",
+          "val": 888.8,
+          "min": 887.8,
+          "max": 889.8,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "Ce4+ v'' FWHM (eV):",
+          "val": 2.3,
+          "min": 1.2,
+          "max": 3.2,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "3d 裂分能 (Split):",
+          "val": 18.6,
+          "min": 18.3,
+          "max": 18.9,
+          "step": 0.01
+        }
+      ]
+    },
+    "Ce4+_3d_vfp_ufp": {
+      "name": "Ce4+ 3d v'''/u''' 指纹态 (~916.6 eV)",
+      "grid_pos": [
+        2,
+        1
+      ],
+      "type": "doublet_d_ce",
+      "line": "3d",
+      "category": "Ce_state",
+      "branching_ratio": 0.8,
+      "ck_broadening": 1.05,
+      "color": [
+        "#4f46e5",
+        "#a5b4fc"
+      ],
+      "suffix_v": " (v''', 3d5/2)",
+      "suffix_u": " (u''', 3d3/2)",
+      "label_tex": "{pos:.2f} (v\\'\\'\\'/u\\'\\'\\')",
+      "params": [
+        {
+          "id": "pos",
+          "label": "Ce4+ v''' 初值 (eV):",
+          "val": 898.2,
+          "min": 897.2,
+          "max": 899.2,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "Ce4+ v''' FWHM (eV):",
+          "val": 2.2,
+          "min": 1.2,
+          "max": 3.2,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "3d 裂分能 (Split):",
+          "val": 18.4,
+          "min": 18.1,
+          "max": 18.7,
+          "step": 0.01
+        }
+      ]
+    }
+  }
+}

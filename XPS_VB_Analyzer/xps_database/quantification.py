@@ -3,53 +3,44 @@ xps_database/quantification.py - XPS 元素相对摩尔比与价态相对含量�
 """
 import numpy as np
 
+from .rsf import load_rsf_table
+
 
 # ==============================================================================
-# 0. 标准 XPS 相对灵敏度因子库 (RSF / Scofield Factors, 以 C 1s = 1.00 为基准, Al Ka)
+# 0. 相对灵敏度因子（真源: xps_database/data/rsf.json，按谱线）
 # ==============================================================================
-DEFAULT_RSF = {
-    # 碱金属/碱土金属/主族轻元素与卤素
-    "Li": 0.056, "Be": 0.160, "B": 0.486, "C": 1.000, "N": 1.800, "O": 2.930, "F": 4.430,
-    "Na": 8.520, "Mg": 0.350, "Al": 0.537, "Si": 0.817, "P": 1.190, "S": 1.680, "Cl": 2.290,
-    "Ar": 2.740,      # Ar 2p (离子注入残留/标定)
-    "K": 3.970, "Ca": 5.130, "Rb": 4.400, "Sr": 5.370, "Ba": 29.800, "Br": 2.840, "I": 19.100,
-
-    # 3d 过渡金属
-    "Sc": 7.500, "Ti": 7.910, "V": 6.370, "Cr": 7.690, "Mn": 9.170, "Fe": 10.820,
-    "Co": 12.600, "Ni": 14.610, "Cu": 15.860, "Zn": 18.920,
-
-    # 主族半导体、4d / 5d 重金属与催化贵金属
-    "Ga": 10.800, "Ge": 18.200, "As": 1.760, "Se": 2.420, "Y": 5.740, "Zr": 7.040,
-    "Nb": 8.210, "Mo": 9.500, "Ru": 12.800, "Rh": 14.200, "Pd": 16.000, "Ag": 18.040,
-    "Cd": 19.500, "In": 13.600, "Sn": 15.800, "Sb": 18.000, "Te": 20.000, "Cs": 23.000,
-    "Hf": 8.240, "Ta": 8.620, "W": 9.800, "Re": 11.200, "Os": 8.400, "Ir": 13.000,
-    "Pt": 15.400, "Au": 17.100, "Hg": 16.200, "Tl": 19.800, "Pb": 22.790, "Bi": 9.130,
-
-    # 镧系稀土全集 (La - Lu)
-    "La": 28.500, "Ce": 24.400, "Pr": 26.200, "Nd": 28.100, "Sm": 31.000, "Eu": 33.500,
-    "Gd": 28.000, "Tb": 6.100, "Dy": 6.250, "Ho": 6.400, "Er": 6.550, "Tm": 6.700,
-    "Yb": 6.750, "Lu": 6.800,
-
-    # 锕系元素
-    "Th": 26.800,    # Th 4f
-    "U": 33.400,     # U 4f
-}
+# 这里**不再保留内置兜底表**：早期那份 78 个元素的表已被查证为 Scofield 截面比，
+# 且混用了"单分支/双线之和"两种口径（3d 金属 2p 少算约 1.5 倍）。留着它只会让
+# "数据文件丢失时"退回一张已知有偏的表 —— 与"不允许静默算错"的原则冲突。
+# 文件缺失时 rsf 表为空，定量会显式报"缺 RSF 未计入原子量"，而不是给出看似正常的数。
+RSF_TABLE = load_rsf_table()
+DEFAULT_RSF = RSF_TABLE.as_element_dict()
+RSF_REFERENCE = RSF_TABLE.reference
+RSF_SOURCE = RSF_TABLE.source
 
 
 # ==============================================================================
 # 1. 价态与物种名称清洗归并 (全兼容无乱码版)
 # ==============================================================================
-def get_clean_valence_name(key, name):
+def get_clean_valence_name(key, name, sym=None):
     """
     根据物种的 key 和 name 提取精简标准的价态分类名称 (卫星峰归并入主价态)
+
+    sym: 所属元素符号 (建议传入)。用于把元素专属的判据限制在本元素内 ——
+         早期实现用不分元素的大小写子串匹配 (如 "co3" in key.lower())，
+         会把 C_CO3 / O_CO3 / Ca_CO3 (碳酸盐) 整族误判成 Co(III)。
     """
-    # 钴 (Co) 体系: 卫星峰在定量上严格归并入对应的主价态
-    if "co3" in key.lower():
-        return "Co(III)"
-    if "co2" in key.lower() or "co_sat" in key.lower():
-        return "Co(II)"
-    if "co0" in key.lower():
-        return "Co(0) (金属态)"
+    # 钴 (Co) 体系: 卫星峰在定量上严格归并入对应的主价态。
+    # 判据必须锚定在钴自身的 key 上: 只用 "co3" in key 会把 C_CO3 / O_CO3 / Ca_CO3
+    # (碳酸盐族) 一并吞掉，故只有"调用方声明了 Co"或"key 以 Co 开头"时才适用。
+    if sym == "Co" or (sym is None and key.startswith("Co")):
+        co_key = key.lower()
+        if "co3" in co_key:
+            return "Co(III)"
+        if "co2" in co_key or "co_sat" in co_key:
+            return "Co(II)"
+        if "co0" in co_key:
+            return "Co(0) (金属态)"
 
     # 氩体系
     if "Ar_implanted" in key: return "Ar (注入态/刻蚀残留)"
@@ -227,9 +218,9 @@ def get_clean_valence_name(key, name):
     if "C_sp3" in key: return "sp3 C-C/H"
     if "C_sp" in key: return "sp C≡C"
     if "C_cyano" in key: return "C≡N (氰基/PBA)"
+    if "O_C_O" in key: return "O-C=O"          # 必须先于 "C_O": "O_C_O" 含子串 "C_O"
     if "C_O" in key: return "C-O"
     if "C_doub_O" in key: return "C=O"
-    if "O_C_O" in key: return "O-C=O"
     if "C_CO3" in key: return "CO3 2- / -CF2-"
     if "C_CF3" in key: return "-CF3"
     if "C_sat" in key or "pi" in key: return "π-π*"
@@ -272,98 +263,167 @@ def get_clean_valence_name(key, name):
 # ==============================================================================
 # 2. 多元素原子摩尔比与各价态相对含量综合计算
 # ==============================================================================
-def calculate_valence_ratios(evaluated_components, fit_x, trapz_func):
-    element_areas = {}
-    detailed_subpeak_areas = {}
+def calculate_valence_ratios(evaluated_components, fit_x, trapz_func, rsf_table=None):
+    """
+    多元素定量 + 元素内价态分布（**按谱线**分组）。
+
+    为什么按谱线分组:
+        RSF 是"每根谱线"的物理量（Cu 2p 与 Cu 3p 差好几倍）。若把同一元素不同谱线的面积
+        混在一起除以同一个因子，元素比例会系统性偏，且价态分布的分母也被污染。
+    规则:
+        - 元素原子量 = Σ_谱线 (该谱线总面积 / 该谱线 RSF)；
+        - 价态分布只在**同一谱线组内**计算（单一谱线时与旧行为完全一致）；
+        - 谱线缺值时回退元素级因子，并在报告里显式标 ⚠（不静默）。
+    """
+    table = rsf_table if rsf_table is not None else RSF_TABLE
+
+    # ---- 1. 按 (元素, 谱线) 归集面积 ---------------------------------------
+    line_areas = {}          # sym -> {line_label -> {state_name -> area}}
+    line_subpeak_areas = {}  # sym -> {line_label -> {display_name -> area}}
+    line_order = {}          # sym -> [line_label, ...] 保持出现顺序
 
     for comp in evaluated_components:
         sym = comp["sym"]
         key = comp["key"]
         spec = comp["spec"]
-        subpeaks = comp["subpeaks"]
 
         comp_area = 0.0
-        for sub_y, _, _, _, _ in subpeaks:
-            area = float(abs(trapz_func(sub_y, fit_x)))
-            comp_area += area
+        for sub_y, _, _, _, _ in comp["subpeaks"]:
+            comp_area += float(abs(trapz_func(sub_y, fit_x)))
 
-        clean_name = get_clean_valence_name(key, spec.get("name", key))
-        raw_display_name = spec.get("name", key)
+        state_name = get_clean_valence_name(key, spec.get("name", key), sym)
+        display_name = spec.get("name", key)
+        line_label = spec.get("line") or ""
 
-        if sym not in element_areas:
-            element_areas[sym] = {}
-            detailed_subpeak_areas[sym] = {}
+        sym_lines = line_areas.setdefault(sym, {})
+        if line_label not in sym_lines:
+            sym_lines[line_label] = {}
+            line_subpeak_areas.setdefault(sym, {})[line_label] = {}
+            line_order.setdefault(sym, []).append(line_label)
 
-        if clean_name not in element_areas[sym]:
-            element_areas[sym][clean_name] = 0.0
-        element_areas[sym][clean_name] += comp_area
+        sym_lines[line_label][state_name] = sym_lines[line_label].get(state_name, 0.0) + comp_area
+        sub_map = line_subpeak_areas[sym][line_label]
+        sub_map[display_name] = sub_map.get(display_name, 0.0) + comp_area
 
-        if raw_display_name not in detailed_subpeak_areas[sym]:
-            detailed_subpeak_areas[sym][raw_display_name] = 0.0
-        detailed_subpeak_areas[sym][raw_display_name] += comp_area
-
-    report_lines = []
-    valence_results = {}
-
-    elem_total_raw_areas = {}
+    # ---- 2. 元素原子量（逐谱线用各自的 RSF） ------------------------------
     elem_atomic_amounts = {}
+    elem_total_raw_areas = {}
+    elem_line_rsf = {}       # sym -> {line_label -> (rsf, note)}
 
-    for sym, states in element_areas.items():
-        raw_area_sum = sum(states.values())
-        elem_total_raw_areas[sym] = raw_area_sum
-        rsf = DEFAULT_RSF.get(sym, 1.000)
-        elem_atomic_amounts[sym] = raw_area_sum / max(rsf, 1e-6)
+    for sym, per_line in line_areas.items():
+        total = 0.0
+        amount = 0.0
+        notes = {}
+        for line_label, states in per_line.items():
+            line_sum = sum(states.values())
+            total += line_sum
+            rsf_value, note = table.factor(sym, line_label or None)
+            notes[line_label] = (rsf_value, note)
+            if rsf_value is None:
+                # 缺 RSF: 不能用 1.0 静默兜底（会让比例悄悄出错），记 0 并在报告里标出
+                notes[line_label] = (None, "缺 RSF（该元素未计入原子量）")
+                continue
+            amount += line_sum / max(rsf_value, 1e-6)
+        elem_total_raw_areas[sym] = total
+        elem_atomic_amounts[sym] = amount
+        elem_line_rsf[sym] = notes
 
     total_atomic_amount = sum(elem_atomic_amounts.values())
     total_raw_area = sum(elem_total_raw_areas.values())
 
-    if len(element_areas) >= 2:
+    # ---- 3. 报告 -----------------------------------------------------------
+    report_lines = []
+    valence_results = {}
+
+    if len(line_areas) >= 2:
         report_lines.append("\n==== 多元素相对原子比例与化学计量比 (Inter-Element Quantification) ====")
         report_lines.append("【各元素原子浓度百分比 (RSF-Corrected Atomic %)】:")
-        
-        elem_names_list = list(element_areas.keys())
+
+        elem_names_list = list(line_areas.keys())
         first_elem = elem_names_list[0]
         base_atomic_amount = elem_atomic_amounts[first_elem]
-
         molar_ratio_parts = []
 
         for sym in elem_names_list:
             at_pct = (elem_atomic_amounts[sym] / max(total_atomic_amount, 1e-12)) * 100.0
             area_pct = (elem_total_raw_areas[sym] / max(total_raw_area, 1e-12)) * 100.0
-            rsf = DEFAULT_RSF.get(sym, 1.000)
-            
             ratio_to_base = elem_atomic_amounts[sym] / max(base_atomic_amount, 1e-12)
             molar_ratio_parts.append(f"{sym} ({ratio_to_base:.2f})")
 
-            report_lines.append(
-                f"  • {sym:<3}: 原子占比 (At.%) = {at_pct:>5.2f} % | 面积占比 = {area_pct:>5.2f} % (RSF: {rsf:.3f})"
-            )
+            report_lines.append(f"  • {sym:<3}: 原子占比 (At.%) = {at_pct:>5.2f} % "
+                                f"| 面积占比 = {area_pct:>5.2f} %")
+            for line_label in line_order[sym]:
+                rsf_value, note = elem_line_rsf[sym][line_label]
+                shown = "—" if rsf_value is None else f"{rsf_value:.3f}"
+                name = f"{sym} {line_label}" if line_label else sym
+                report_lines.append(f"      - {name:<10} 面积 = {sum(line_areas[sym][line_label].values()):>10.1f}"
+                                    f" | RSF = {shown} ({note})")
 
-        report_lines.append(f"\n【元素相对摩尔比 (Normalized to {first_elem})】: " + " : ".join(molar_ratio_parts))
+        report_lines.append(f"\n【元素相对摩尔比 (Normalized to {first_elem})】: "
+                            + " : ".join(molar_ratio_parts))
+        report_lines.append(f"【RSF 基准】: {table.reference or '未声明'}"
+                            + (f" | 来源: {table.source}" if table.source else ""))
         report_lines.append("-" * 72)
 
     report_lines.append("\n==== 元素内部价态 / 物种相对含量占比 (Intra-Element Valence Distribution) ====")
 
-    for sym, states in element_areas.items():
-        total_elem_area = sum(states.values())
-        valence_results[sym] = {}
+    for sym, per_line in line_areas.items():
+        elem_total = sum(sum(states.values()) for states in per_line.values())
+        merged_states = {}
+        for states in per_line.values():
+            for state_name, area in states.items():
+                merged_states[state_name] = merged_states.get(state_name, 0.0) + area
+
+        valence_results[sym] = {
+            "states": {},
+            "total_area": elem_total,
+            "atomic_amount": elem_atomic_amounts[sym],
+            "lines": {},
+        }
+
+        multi_line = len([lbl for lbl in per_line]) > 1
+        for line_label in line_order[sym]:
+            states = per_line[line_label]
+            line_total = sum(states.values())
+            rsf_value, note = elem_line_rsf[sym][line_label]
+            entry = {
+                "area": line_total,
+                "rsf": rsf_value,
+                "rsf_note": note,
+                "states": {},
+            }
+            for state_name, area in states.items():
+                pct = (area / line_total) * 100.0 if line_total > 1e-9 else 0.0
+                entry["states"][state_name] = {"area": area, "pct": pct}
+            valence_results[sym]["lines"][line_label] = entry
+
+        for state_name, area in merged_states.items():
+            pct = (area / elem_total) * 100.0 if elem_total > 1e-9 else 0.0
+            valence_results[sym]["states"][state_name] = {"area": area, "pct": pct}
+
         report_lines.append(f"\n【{sym} 综合化合价态相对比例 (含专属卫星峰归并)】:")
 
-        if total_elem_area <= 1e-9:
-            for state_name in states:
-                valence_results[sym][state_name] = {"area": 0.0, "pct": 0.0}
-                report_lines.append(f"  • {state_name}: 0.0 %")
-            continue
+        for line_label in line_order[sym]:
+            entry = valence_results[sym]["lines"][line_label]
+            title = f"{sym} {line_label} 谱线" if multi_line and line_label else (
+                f"{sym} {line_label}" if line_label else sym)
+            if not multi_line:
+                continue                     # 单谱线不重复打印标题，保持旧报告观感
+            report_lines.append(f"  --- [{title}] (面积 {entry['area']:.1f}, "
+                                f"RSF {entry['rsf'] if entry['rsf'] is not None else '—'} "
+                                f"{entry['rsf_note']}) ---")
+            for state_name, st in entry["states"].items():
+                report_lines.append(f"  • {state_name}: {st['pct']:.1f} %")
 
-        for state_name, area in states.items():
-            pct = (area / total_elem_area) * 100.0
-            valence_results[sym][state_name] = {"area": area, "pct": pct}
-            report_lines.append(f"  • {state_name}: {pct:.1f} %")
+        if not multi_line:
+            for line_label in line_order[sym]:
+                for state_name, st in valence_results[sym]["lines"][line_label]["states"].items():
+                    report_lines.append(f"  • {state_name}: {st['pct']:.1f} %")
 
-        # 详细子相明细说明
         report_lines.append(f"  --- [{sym} 独立子相及卫星伴峰细分贡献] ---")
-        for sub_name, s_area in detailed_subpeak_areas[sym].items():
-            sub_pct = (s_area / total_elem_area) * 100.0
-            report_lines.append(f"    - {sub_name}: {sub_pct:.1f} % (面积: {s_area:.1f})")
+        for line_label in line_order[sym]:
+            for sub_name, s_area in line_subpeak_areas[sym][line_label].items():
+                sub_pct = (s_area / elem_total) * 100.0 if elem_total > 1e-9 else 0.0
+                report_lines.append(f"    - {sub_name}: {sub_pct:.1f} % (面积: {s_area:.1f})")
 
     return valence_results, "\n".join(report_lines)

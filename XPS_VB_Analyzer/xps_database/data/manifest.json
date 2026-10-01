@@ -1,0 +1,408 @@
+{
+  "_note": "物种清单快照（归档快照）。用于发现物种被无意增删/改名；有意变更请运行 python tools/update_data_manifest.py 并 review 本文件 diff。",
+  "species_total": 246,
+  "elements": {
+    "Ag": [
+      "Ag0_metal",
+      "Ag1_oxide"
+    ],
+    "Al": [
+      "Al0_metal",
+      "Al3+_oxide"
+    ],
+    "Ar": [
+      "Ar_implanted",
+      "Ar_trapped"
+    ],
+    "As": [
+      "As3+_oxide",
+      "As3_arsenide"
+    ],
+    "Au": [
+      "Au0_metal",
+      "Au1_state",
+      "Au3_state"
+    ],
+    "B": [
+      "B0_metal",
+      "B_BC",
+      "B_BN",
+      "B_BOC",
+      "B_oxide"
+    ],
+    "Ba": [
+      "Ba0_metal",
+      "Ba2+_main"
+    ],
+    "Be": [
+      "Be0_metal",
+      "Be2+_oxide"
+    ],
+    "Bi": [
+      "Bi0_metal",
+      "Bi3+_main",
+      "Bi_suboxide"
+    ],
+    "Br": [
+      "Br_inorganic",
+      "Br_organic"
+    ],
+    "C": [
+      "C_CF3",
+      "C_CO3",
+      "C_O",
+      "C_carbide",
+      "C_cyano",
+      "C_doub_O",
+      "C_sat_pi",
+      "C_sp",
+      "C_sp2",
+      "C_sp3",
+      "O_C_O"
+    ],
+    "Ca": [
+      "Ca0_metal",
+      "Ca_CO3",
+      "Ca_halide",
+      "Ca_oxide"
+    ],
+    "Cd": [
+      "Cd0_metal",
+      "Cd2+_main"
+    ],
+    "Ce": [
+      "Ce3+_3d_v0_u0",
+      "Ce3+_3d_vprime_uprime",
+      "Ce3+_4d",
+      "Ce4+_3d_v_u",
+      "Ce4+_3d_vfp_ufp",
+      "Ce4+_3d_vmult_umult",
+      "Ce4+_4d",
+      "Ce4+_4d_sat"
+    ],
+    "Cl": [
+      "Cl_chlorate",
+      "Cl_coord",
+      "Cl_inorganic",
+      "Cl_organic",
+      "Cl_perchlorate"
+    ],
+    "Co": [
+      "Co2+_main",
+      "Co2+_sat1",
+      "Co2+_sat2",
+      "Co3+_main"
+    ],
+    "Cr": [
+      "Cr0_metal",
+      "Cr3+_main",
+      "Cr6+_main"
+    ],
+    "Cs": [
+      "Cs+_main"
+    ],
+    "Cu": [
+      "Cu1_0_main",
+      "Cu2+_main",
+      "Cu2+_sat_doublet",
+      "Cu2+_sat_single"
+    ],
+    "Dy": [
+      "Dy3+_main"
+    ],
+    "Er": [
+      "Er3+_main"
+    ],
+    "Eu": [
+      "Eu2+_main",
+      "Eu3+_main"
+    ],
+    "F": [
+      "F_metal",
+      "F_organic",
+      "F_phosphate",
+      "F_salt",
+      "F_semi_ionic"
+    ],
+    "Fe": [
+      "Fe2+_main",
+      "Fe2+_sat_doublet",
+      "Fe2+_sat_single",
+      "Fe3+_main",
+      "Fe3+_mult",
+      "Fe3+_sat_doublet",
+      "Fe3+_sat_single"
+    ],
+    "Ga": [
+      "Ga0_metal",
+      "Ga3+_oxide"
+    ],
+    "Gd": [
+      "Gd3+_3d_main",
+      "Gd3+_3d_sat",
+      "Gd3+_4d_main"
+    ],
+    "Ge": [
+      "Ge0_metal",
+      "Ge4+_main"
+    ],
+    "Hf": [
+      "Hf0_metal",
+      "Hf4+_oxide"
+    ],
+    "Hg": [
+      "Hg0_metal",
+      "Hg2+_compound"
+    ],
+    "Ho": [
+      "Ho3+_main"
+    ],
+    "I": [
+      "I_inorganic",
+      "I_iodate"
+    ],
+    "In": [
+      "In0_metal",
+      "In3+_main",
+      "In_OH"
+    ],
+    "Ir": [
+      "Ir0_metal",
+      "Ir4+_oxide"
+    ],
+    "K": [
+      "K_ion"
+    ],
+    "La": [
+      "La3+_main",
+      "La3+_sat"
+    ],
+    "Li": [
+      "Li0_metal",
+      "Li_SEI",
+      "Li_fluoride"
+    ],
+    "Lu": [
+      "Lu0_metal",
+      "Lu3+_oxide",
+      "Lu_surface"
+    ],
+    "Mg": [
+      "Mg0_metal",
+      "Mg2+_oxide"
+    ],
+    "Mn": [
+      "Mn0_metal",
+      "Mn2+_main",
+      "Mn2+_mult",
+      "Mn2+_sat_doublet",
+      "Mn2+_sat_single",
+      "Mn3+_main",
+      "Mn3+_mult",
+      "Mn3+_sat_doublet",
+      "Mn3+_sat_single",
+      "Mn4+_main"
+    ],
+    "Mo": [
+      "Mo4+",
+      "Mo5+",
+      "Mo6+"
+    ],
+    "N": [
+      "N_cyano_coord",
+      "N_graphitic",
+      "N_metal",
+      "N_nitrate",
+      "N_nitrite",
+      "N_oxide",
+      "N_pyridinic",
+      "N_pyrrolic",
+      "N_triazine"
+    ],
+    "Na": [
+      "Na0_metal",
+      "Na_salt"
+    ],
+    "Nb": [
+      "Nb0_metal",
+      "Nb2+_oxide",
+      "Nb4+_oxide",
+      "Nb5+_oxide"
+    ],
+    "Nd": [
+      "Nd0_metal",
+      "Nd3+_main"
+    ],
+    "Ni": [
+      "Ni0_metal",
+      "Ni2+_main",
+      "Ni2+_sat_doublet",
+      "Ni2+_sat_single",
+      "Ni3+_main",
+      "Ni3+_sat_doublet"
+    ],
+    "O": [
+      "O_CO3",
+      "O_H2O_ads",
+      "O_ester",
+      "O_loss",
+      "O_metal_latt",
+      "O_organic_C",
+      "O_poly_bridge",
+      "O_poly_terminal",
+      "O_surface_moh"
+    ],
+    "Os": [
+      "Os0_metal",
+      "Os4+_oxide"
+    ],
+    "P": [
+      "P2O7",
+      "PO4",
+      "P_2s",
+      "P_covalent_C",
+      "P_elemental",
+      "P_fluorophosphate",
+      "P_phosphide"
+    ],
+    "Pb": [
+      "Pb0_metal",
+      "Pb2+_halide"
+    ],
+    "Pd": [
+      "Pd0_metal",
+      "Pd2+_oxide"
+    ],
+    "Pr": [
+      "Pr3+_main",
+      "Pr4+_main"
+    ],
+    "Pt": [
+      "Pt0_metal",
+      "Pt2+_oxide",
+      "Pt4+_oxide"
+    ],
+    "Rb": [
+      "Rb_ion"
+    ],
+    "Re": [
+      "Re0_metal",
+      "Re4+_oxide",
+      "Re7+_oxide"
+    ],
+    "Rh": [
+      "Rh0_metal",
+      "Rh3+_oxide"
+    ],
+    "Ru": [
+      "Ru0_metal",
+      "Ru4+_oxide"
+    ],
+    "S": [
+      "S_CS_covalent",
+      "S_disulfide",
+      "S_elemental",
+      "S_sulfate",
+      "S_sulfide",
+      "S_sulfoxide",
+      "S_tfsi"
+    ],
+    "Sb": [
+      "Sb0_metal",
+      "Sb3+_main",
+      "Sb5+_main",
+      "Sb_4d"
+    ],
+    "Sc": [
+      "Sc0_metal",
+      "Sc3+_oxide",
+      "Sc_surface"
+    ],
+    "Se": [
+      "Se0_metal",
+      "Se2_selenide",
+      "Se4+_oxide"
+    ],
+    "Si": [
+      "Si0_metal",
+      "Si4+_oxide",
+      "Si_2s",
+      "Si_C_bond",
+      "Si_suboxide"
+    ],
+    "Sm": [
+      "Sm2+_main",
+      "Sm3+_main"
+    ],
+    "Sn": [
+      "Sn0_metal",
+      "Sn2+_main",
+      "Sn4+_main"
+    ],
+    "Sr": [
+      "Sr0_metal",
+      "Sr2+_main"
+    ],
+    "Ta": [
+      "Ta0_metal",
+      "Ta5+_main"
+    ],
+    "Tb": [
+      "Tb3+_main"
+    ],
+    "Te": [
+      "Te0_metal",
+      "Te4+_oxide"
+    ],
+    "Th": [
+      "Th0_metal",
+      "Th4+_oxide"
+    ],
+    "Ti": [
+      "Ti0_metal",
+      "Ti3+_main",
+      "Ti4+_main"
+    ],
+    "Tl": [
+      "Tl0_metal",
+      "Tl1+_oxide"
+    ],
+    "Tm": [
+      "Tm3+_main"
+    ],
+    "U": [
+      "U4+_main",
+      "U6+_main"
+    ],
+    "V": [
+      "V3+_main",
+      "V3+_sat_doublet",
+      "V3+_sat_single",
+      "V4+_main",
+      "V4+_sat_doublet",
+      "V4+_sat_single"
+    ],
+    "W": [
+      "W0_metal",
+      "W4+_oxide",
+      "W6+_oxide"
+    ],
+    "Y": [
+      "Y0_metal",
+      "Y3+_main",
+      "Y_OH"
+    ],
+    "Yb": [
+      "Yb2+_main",
+      "Yb3+_main"
+    ],
+    "Zn": [
+      "Zn0_metal",
+      "Zn2+_main"
+    ],
+    "Zr": [
+      "Zr0_metal",
+      "Zr4+_main"
+    ]
+  }
+}

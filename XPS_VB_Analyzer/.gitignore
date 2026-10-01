@@ -1,0 +1,22 @@
+# Python 字节码与缓存（注意: 本仓库早期把这些 .pyc 提交进了版本库，建议
+# 执行一次 `git rm -r --cached "XPS_VB_Analyzer/**/__pycache__"` 后再依赖本文件）
+__pycache__/
+# 一次性脚本/查证代理的临时工作区
+_tmp_*/
+tmp_ref/
+*.py[cod]
+*$py.class
+
+# 打包产物
+build/
+dist/
+*.manifest
+
+# 测试/导出过程中可能留下的临时文件
+_test_import_*.xlsx
+_test_enc_*.txt
+_test_export_*
+
+# 编辑器
+.vscode/
+.idea/

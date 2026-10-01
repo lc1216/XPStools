@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt
 
 from xps_database import ALL_ELEMENT_MODULES
+from ui_theme import PALETTE, apply_theme
 
 
 class SpeciesSelectionDialog(QDialog):
@@ -23,7 +24,7 @@ class SpeciesSelectionDialog(QDialog):
 
         layout = QVBoxLayout(self)
         title_lbl = QLabel(f"<b>请勾选参与拟合的【{elem_symbol}】分峰类型 (支持矩阵自由多选与任意组合)：</b>")
-        title_lbl.setStyleSheet("font-size: 13px; color: #0284c7; margin-bottom: 6px;")
+        title_lbl.setProperty("class", "dlg-title")
         layout.addWidget(title_lbl)
 
         group = QGroupBox("可选化学态 / 分峰矩阵")
@@ -33,7 +34,7 @@ class SpeciesSelectionDialog(QDialog):
 
         for key, spec in elem_module.SPECIES_DEFINITIONS.items():
             cb = QCheckBox(spec["name"])
-            cb.setStyleSheet("font-size: 12px; font-weight: bold; padding: 2px;")
+            cb.setProperty("class", "species")
             if key in currently_selected_keys:
                 cb.setChecked(True)
             row, col = spec.get("grid_pos", (0, 0))
@@ -46,11 +47,11 @@ class SpeciesSelectionDialog(QDialog):
         # 快捷全选/反选栏
         quick_layout = QHBoxLayout()
         btn_select_all = QPushButton("✔ 全选所有子峰 (经典模型)")
-        btn_select_all.setStyleSheet("font-size: 11px; padding: 4px 10px; background-color: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 3px;")
+        btn_select_all.setProperty("class", "subtle")
         btn_select_all.clicked.connect(self.select_all)
 
         btn_deselect_all = QPushButton("✖ 取消全选")
-        btn_deselect_all.setStyleSheet("font-size: 11px; padding: 4px 10px; background-color: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 3px;")
+        btn_deselect_all.setProperty("class", "subtle")
         btn_deselect_all.clicked.connect(self.deselect_all)
 
         quick_layout.addWidget(btn_select_all)
@@ -60,11 +61,11 @@ class SpeciesSelectionDialog(QDialog):
 
         btn_layout = QHBoxLayout()
         btn_single = QPushButton("仅分析此元素 (单选替换)")
-        btn_single.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 7px 12px; border-radius: 4px;")
+        btn_single.setProperty("class", "primary")
         btn_single.clicked.connect(self.on_single_confirm)
 
         btn_append = QPushButton("追加到当前组合 (多元素联合)")
-        btn_append.setStyleSheet("background-color: #0d9488; color: white; font-weight: bold; padding: 7px 12px; border-radius: 4px;")
+        btn_append.setProperty("class", "teal")
         btn_append.clicked.connect(self.on_append_confirm)
 
         btn_cancel = QPushButton("取消")
@@ -117,6 +118,8 @@ class PeriodicTableDialog(QDialog):
 
     def __init__(self, current_selection, parent=None):
         super().__init__(parent)
+        from PyQt6.QtWidgets import QApplication
+        apply_theme(QApplication.instance())      # 独立打开对话框时也要有主题（幂等）
         self.setWindowTitle("XPS 元素周期表组分配置器 (全 118 元素)")
         self.resize(1020, 650)
         self.selected_dict = {elem: list(keys) for elem, keys in current_selection.items()}
@@ -131,12 +134,12 @@ class PeriodicTableDialog(QDialog):
         pt_layout.setContentsMargins(8, 12, 8, 8)
 
         lbl_la = QLabel("镧系 (La-Lu)*")
-        lbl_la.setStyleSheet("font-size: 11px; font-weight: bold; color: #0369a1; text-align: right;")
+        lbl_la.setProperty("class", "muted-accent")
         lbl_la.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         pt_layout.addWidget(lbl_la, 9, 1, 1, 3)
 
         lbl_ac = QLabel("锕系 (Ac-Lr)**")
-        lbl_ac.setStyleSheet("font-size: 11px; font-weight: bold; color: #0369a1; text-align: right;")
+        lbl_ac.setProperty("class", "muted-accent")
         lbl_ac.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         pt_layout.addWidget(lbl_ac, 10, 1, 1, 3)
 
@@ -145,29 +148,17 @@ class PeriodicTableDialog(QDialog):
                 lbl_holder = QLabel(sym)
                 lbl_holder.setFixedSize(46, 32)
                 lbl_holder.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                lbl_holder.setStyleSheet("background-color: #e0f2fe; color: #0284c7; font-size: 10px; font-weight: bold; border-radius: 3px; border: 1px dashed #38bdf8;")
+                lbl_holder.setProperty("class", "tile-ph")
                 pt_layout.addWidget(lbl_holder, r, c)
                 continue
 
             btn = QPushButton(sym)
             btn.setFixedSize(46, 32)
             if sym in ALL_ELEMENT_MODULES:
-                btn.setStyleSheet("""
-                    QPushButton {
-                        background-color: #0284c7; color: white; font-weight: bold; 
-                        border-radius: 3px; font-size: 12px; border: 1px solid #0369a1;
-                    }
-                    QPushButton:hover { background-color: #0369a1; }
-                """)
+                btn.setProperty("class", "tile-on")
                 btn.clicked.connect(lambda checked, s=sym: self.on_element_click(s))
             else:
-                btn.setStyleSheet("""
-                    QPushButton {
-                        background-color: #f8fafc; color: #94a3b8; 
-                        border-radius: 3px; font-size: 11px; border: 1px solid #e2e8f0;
-                    }
-                    QPushButton:hover { background-color: #e2e8f0; color: #475569; }
-                """)
+                btn.setProperty("class", "tile-off")
                 btn.clicked.connect(lambda checked, s=sym: QMessageBox.information(self, "提示", f"元素【{s}】物理分峰规范正在收录中！"))
             pt_layout.addWidget(btn, r, c)
 
@@ -181,10 +172,10 @@ class PeriodicTableDialog(QDialog):
 
         scroll_area = QScrollArea()
         scroll_area.setWidgetResizable(True)
-        scroll_area.setStyleSheet("border: none; background: transparent;")
+        scroll_area.setProperty("class", "plain")
 
         self.lbl_selected = QLabel()
-        self.lbl_selected.setStyleSheet("font-size: 12px; color: #0f172a; padding: 4px; background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px;")
+        self.lbl_selected.setProperty("class", "note")
         self.lbl_selected.setWordWrap(True)
         scroll_area.setWidget(self.lbl_selected)
 
@@ -194,11 +185,11 @@ class PeriodicTableDialog(QDialog):
 
         ctrl_layout = QHBoxLayout()
         btn_clear = QPushButton("清空所选")
-        btn_clear.setStyleSheet("font-size: 12px; padding: 6px 14px;")
+        btn_clear.setProperty("class", "subtle")
         btn_clear.clicked.connect(self.clear_selection)
 
         btn_apply = QPushButton("✔ 确认导入所选组分到拟合系统 (OK)")
-        btn_apply.setStyleSheet("background-color: #059669; color: white; font-weight: bold; font-size: 13px; padding: 7px 20px; border-radius: 4px;")
+        btn_apply.setProperty("class", "success")
         btn_apply.clicked.connect(self.accept)
 
         ctrl_layout.addWidget(btn_clear)
@@ -228,7 +219,9 @@ class PeriodicTableDialog(QDialog):
 
     def update_display(self):
         if not self.selected_dict:
-            self.lbl_selected.setText("<span style='color: #94a3b8;'>当前未选择任何组分，请点击上方深蓝高亮元素进行配置</span>")
+            self.lbl_selected.setText(
+                f"<span style='color: {PALETTE['text_faint']};'>"
+                "当前未选择任何组分，请点击上方深蓝高亮元素进行配置</span>")
             return
 
         text_parts = []

@@ -1,0 +1,176 @@
+{
+  "symbol": "F",
+  "name": "Fluorine (氟·1s全功能体系)",
+  "notes": "xps_database/elements/f.py - F (氟) 专属物理规范与 1s 全能级原子级组件\n物理规律:\n1. F 1s 属于 s 轨道无自旋裂分的纯单峰 (singlet) 体系；\n2. 结合能受氟原子局部电荷转移主导: 离子性越强结核能越低 (LiF ~684.8 eV)，共价及高氟代聚合物结合能逐渐向高能移动；\n3. 覆盖体系: 无机金属氟化物(LiF/MF)、半离子性氟(Semi-ionic C-F)、氟磷酸盐(LixPOyFz)、聚偏氟乙烯(PVDF/PTFE) 以及 TFSI-/PF6- 阴离子盐。",
+  "default_range": [
+    680.0,
+    696.0
+  ],
+  "species": {
+    "F_metal": {
+      "name": "LiF / M-F (金属离子氟化物)",
+      "grid_pos": [
+        0,
+        0
+      ],
+      "type": "singlet",
+      "line": "1s",
+      "category": "F_state",
+      "color": [
+        "#0284c7",
+        "#38bdf8"
+      ],
+      "label_tex": "{pos:.2f} (LiF/MF)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "LiF/M-F 初值 (eV):",
+          "val": 684.8,
+          "min": 684.0,
+          "max": 685.6,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "LiF/M-F FWHM (eV):",
+          "val": 1.35,
+          "min": 0.8,
+          "max": 2.2,
+          "step": 0.05
+        }
+      ]
+    },
+    "F_semi_ionic": {
+      "name": "Semi-ionic C-F (半离子态氟)",
+      "grid_pos": [
+        0,
+        1
+      ],
+      "type": "singlet",
+      "line": "1s",
+      "category": "F_state",
+      "color": [
+        "#0d9488",
+        "#5eead4"
+      ],
+      "label_tex": "{pos:.2f} (Semi-ionic)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "半离子氟 初值 (eV):",
+          "val": 686.4,
+          "min": 685.8,
+          "max": 687.0,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "半离子氟 FWHM (eV):",
+          "val": 1.4,
+          "min": 0.8,
+          "max": 2.4,
+          "step": 0.05
+        }
+      ]
+    },
+    "F_phosphate": {
+      "name": "LixPOyFz / P-F (氟磷酸化合物)",
+      "grid_pos": [
+        0,
+        2
+      ],
+      "type": "singlet",
+      "line": "1s",
+      "category": "F_state",
+      "color": [
+        "#d97706",
+        "#fcd34d"
+      ],
+      "label_tex": "{pos:.2f} (P-F/POyFz)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "P-F 初值 (eV):",
+          "val": 687.2,
+          "min": 686.7,
+          "max": 687.8,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "P-F FWHM (eV):",
+          "val": 1.4,
+          "min": 0.8,
+          "max": 2.4,
+          "step": 0.05
+        }
+      ]
+    },
+    "F_organic": {
+      "name": "C-F / PVDF (有机共价氟)",
+      "grid_pos": [
+        1,
+        0
+      ],
+      "type": "singlet",
+      "line": "1s",
+      "category": "F_state",
+      "color": [
+        "#059669",
+        "#34d399"
+      ],
+      "label_tex": "{pos:.2f} (PVDF/C-F)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "PVDF/C-F 初值 (eV):",
+          "val": 688.2,
+          "min": 687.6,
+          "max": 688.9,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "PVDF FWHM (eV):",
+          "val": 1.45,
+          "min": 0.8,
+          "max": 2.5,
+          "step": 0.05
+        }
+      ]
+    },
+    "F_salt": {
+      "name": "TFSI- / PF6- / -CF3 (强吸电子盐)",
+      "grid_pos": [
+        1,
+        1
+      ],
+      "type": "singlet",
+      "line": "1s",
+      "category": "F_state",
+      "color": [
+        "#7c3aed",
+        "#c4b5fd"
+      ],
+      "label_tex": "{pos:.2f} (TFSI/PF6)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "阴离子盐 初值 (eV):",
+          "val": 689.4,
+          "min": 688.8,
+          "max": 690.5,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "阴离子盐 FWHM (eV):",
+          "val": 1.5,
+          "min": 0.8,
+          "max": 2.5,
+          "step": 0.05
+        }
+      ]
+    }
+  }
+}

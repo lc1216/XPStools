@@ -1,0 +1,179 @@
+{
+  "symbol": "Ca",
+  "name": "Calcium (钙·2p)",
+  "notes": "xps_database/elements/ca.py - Ca (钙) 专属物理规范 (Ca 2p 经典自旋-轨道双峰模型)\n能区窗口: 340.0 ~ 358.0 eV\n物理特性:\n- 轨道类型: p 轨道自旋-轨道双峰 (Ca 2p3/2 与 Ca 2p1/2)\n- 简并度面积比 (Branching Ratio): 2p1/2 : 2p3/2 恒等于 1 : 2 (Area_ratio = 0.5000)\n- 自旋-轨道分裂能 (Spin-Orbit Splitting): 3.55 eV (±0.05 eV)",
+  "default_range": [
+    340.0,
+    358.0
+  ],
+  "species": {
+    "Ca_CO3": {
+      "name": "CaCO3 / 晶格钙 (~347.1 eV)",
+      "grid_pos": [
+        0,
+        0
+      ],
+      "type": "doublet_p_p",
+      "line": "2p",
+      "category": "Ca_state",
+      "branching_ratio": 0.5,
+      "color": [
+        "#0284c7",
+        "#38bdf8"
+      ],
+      "label_tex": "{pos:.2f} (CaCO3)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "Ca 2p3/2 初值 (eV):",
+          "val": 347.1,
+          "min": 346.5,
+          "max": 347.7,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "Ca 2p FWHM (eV):",
+          "val": 1.35,
+          "min": 0.8,
+          "max": 2.4,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "裂分能 (Split):",
+          "val": 3.55,
+          "min": 3.5,
+          "max": 3.6,
+          "step": 0.01
+        }
+      ]
+    },
+    "Ca_oxide": {
+      "name": "CaO / Ca(OH)2 (~346.3 eV)",
+      "grid_pos": [
+        1,
+        0
+      ],
+      "type": "doublet_p_p",
+      "line": "2p",
+      "category": "Ca_state",
+      "branching_ratio": 0.5,
+      "color": [
+        "#059669",
+        "#34d399"
+      ],
+      "label_tex": "{pos:.2f} (CaO/OH)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "Ca 2p3/2 初值 (eV):",
+          "val": 346.3,
+          "min": 345.5,
+          "max": 346.8,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "Ca 2p FWHM (eV):",
+          "val": 1.4,
+          "min": 0.8,
+          "max": 2.4,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "裂分能 (Split):",
+          "val": 3.55,
+          "min": 3.5,
+          "max": 3.6,
+          "step": 0.01
+        }
+      ]
+    },
+    "Ca_halide": {
+      "name": "CaF2 / 硫酸钙 (~348.2 eV)",
+      "grid_pos": [
+        2,
+        0
+      ],
+      "type": "doublet_p_p",
+      "line": "2p",
+      "category": "Ca_state",
+      "branching_ratio": 0.5,
+      "color": [
+        "#d97706",
+        "#fcd34d"
+      ],
+      "label_tex": "{pos:.2f} (Ca-Halide)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "Ca 2p3/2 初值 (eV):",
+          "val": 348.2,
+          "min": 347.6,
+          "max": 349.2,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "Ca 2p FWHM (eV):",
+          "val": 1.45,
+          "min": 0.9,
+          "max": 2.5,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "裂分能 (Split):",
+          "val": 3.55,
+          "min": 3.5,
+          "max": 3.6,
+          "step": 0.01
+        }
+      ]
+    },
+    "Ca0_metal": {
+      "name": "Ca0 金属态 (~343.8 eV)",
+      "grid_pos": [
+        0,
+        1
+      ],
+      "type": "doublet_p_p",
+      "line": "2p",
+      "category": "Ca_state",
+      "branching_ratio": 0.5,
+      "color": [
+        "#475569",
+        "#94a3b8"
+      ],
+      "label_tex": "{pos:.2f} (Ca0)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "Ca0 2p3/2 初值 (eV):",
+          "val": 343.8,
+          "min": 343.0,
+          "max": 344.8,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "Ca0 FWHM (eV):",
+          "val": 1.1,
+          "min": 0.7,
+          "max": 1.8,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "裂分能 (Split):",
+          "val": 3.55,
+          "min": 3.5,
+          "max": 3.6,
+          "step": 0.01
+        }
+      ]
+    }
+  }
+}

@@ -8,7 +8,6 @@ from xps_backgrounds import (
     compute_iterative_shirley_bg,
     compute_custom_anchored_shirley_bg,
     compute_auto_physical_shirley_bg,
-    compute_linear_bg
 )
 
 

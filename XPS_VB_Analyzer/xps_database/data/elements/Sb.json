@@ -1,0 +1,175 @@
+{
+  "symbol": "Sb",
+  "name": "Antimony (锑)",
+  "notes": "xps_database/elements/sb.py - Sb (锑) 专属物理规范与 3d/4d 原子级组件\n物理规律:\n1. Sb 3d 自旋裂分能 ΔBE 严格等于 9.34 eV，3d5/2 与 3d3/2 严格遵守 3:2 (0.6667) 面积比。\n2. 3d3/2 (~537.5-541.0 eV) 独立无干扰，用于精准锚定解耦 3d5/2 与 O 1s (~530-533 eV) 的强重叠能区。",
+  "default_range": [
+    525.0,
+    545.0
+  ],
+  "species": {
+    "Sb3+_main": {
+      "name": "Sb3+ 晶格态 (3d双峰)",
+      "grid_pos": [
+        0,
+        0
+      ],
+      "type": "doublet_d",
+      "line": "3d",
+      "category": "Sb_state",
+      "color": [
+        "#0284c7",
+        "#38bdf8"
+      ],
+      "label_tex": "{pos:.2f} (Sb3+)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "Sb3+ 3d5/2 初值 (eV):",
+          "val": 530.3,
+          "min": 529.5,
+          "max": 531.0,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "Sb3+ FWHM (eV):",
+          "val": 1.45,
+          "min": 0.8,
+          "max": 2.5,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "Sb 3d 裂分能 (Split):",
+          "val": 9.34,
+          "min": 9.28,
+          "max": 9.4,
+          "step": 0.01
+        }
+      ]
+    },
+    "Sb5+_main": {
+      "name": "Sb5+ 高价态 (3d双峰)",
+      "grid_pos": [
+        0,
+        1
+      ],
+      "type": "doublet_d",
+      "line": "3d",
+      "category": "Sb_state",
+      "color": [
+        "#ea580c",
+        "#fb923c"
+      ],
+      "label_tex": "{pos:.2f} (Sb5+)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "Sb5+ 3d5/2 初值 (eV):",
+          "val": 531.4,
+          "min": 530.8,
+          "max": 532.2,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "Sb5+ FWHM (eV):",
+          "val": 1.5,
+          "min": 0.8,
+          "max": 2.5,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "Sb 3d 裂分能 (Split):",
+          "val": 9.34,
+          "min": 9.28,
+          "max": 9.4,
+          "step": 0.01
+        }
+      ]
+    },
+    "Sb0_metal": {
+      "name": "Sb0 金属态 (3d双峰)",
+      "grid_pos": [
+        0,
+        2
+      ],
+      "type": "doublet_d",
+      "line": "3d",
+      "category": "Sb_state",
+      "color": [
+        "#475569",
+        "#94a3b8"
+      ],
+      "label_tex": "{pos:.2f} (Sb0)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "Sb0 3d5/2 初值 (eV):",
+          "val": 528.3,
+          "min": 527.5,
+          "max": 529.0,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "Sb0 FWHM (eV):",
+          "val": 1.15,
+          "min": 0.6,
+          "max": 2.0,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "Sb 3d 裂分能 (Split):",
+          "val": 9.34,
+          "min": 9.28,
+          "max": 9.4,
+          "step": 0.01
+        }
+      ]
+    },
+    "Sb_4d": {
+      "name": "Sb 4d (4d5/2 + 4d3/2)",
+      "grid_pos": [
+        1,
+        0
+      ],
+      "type": "doublet_d",
+      "line": "4d",
+      "category": "Sb_state",
+      "color": [
+        "#7c3aed",
+        "#c4b5fd"
+      ],
+      "label_tex": "{pos:.2f} (Sb 4d)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "Sb 4d5/2 初值 (eV):",
+          "val": 33.8,
+          "min": 32.5,
+          "max": 35.5,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "Sb 4d FWHM (eV):",
+          "val": 1.3,
+          "min": 0.7,
+          "max": 2.5,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "Sb 4d 裂分能 (Split):",
+          "val": 1.25,
+          "min": 1.2,
+          "max": 1.3,
+          "step": 0.01
+        }
+      ]
+    }
+  }
+}

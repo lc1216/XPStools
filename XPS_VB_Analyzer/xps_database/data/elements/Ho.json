@@ -1,0 +1,52 @@
+{
+  "symbol": "Ho",
+  "name": "Holmium (钬·4d)",
+  "notes": "xps_database/elements/ho.py - Ho (钬) 专属物理规范 (Ho 4d 模型)\n能区窗口: 150.0 ~ 175.0 eV",
+  "default_range": [
+    150.0,
+    175.0
+  ],
+  "species": {
+    "Ho3+_main": {
+      "name": "Ho3+ (Ho2O3 / 晶格态)",
+      "grid_pos": [
+        0,
+        0
+      ],
+      "type": "doublet_d",
+      "line": "4d",
+      "category": "Ho_state",
+      "color": [
+        "#0284c7",
+        "#38bdf8"
+      ],
+      "label_tex": "{pos:.2f} (Ho3+)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "Ho 4d5/2 初值 (eV):",
+          "val": 160.8,
+          "min": 159.5,
+          "max": 162.2,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "FWHM (eV):",
+          "val": 3.3,
+          "min": 1.6,
+          "max": 5.0,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "裂分能 (Split):",
+          "val": 5.0,
+          "min": 4.6,
+          "max": 5.4,
+          "step": 0.01
+        }
+      ]
+    }
+  }
+}

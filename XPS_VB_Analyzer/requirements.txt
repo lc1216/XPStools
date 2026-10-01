@@ -1,0 +1,17 @@
+# XPS 多元素自动分峰分析系统 — 运行依赖
+# 已在以下环境验证: Python 3.10.19 (Anaconda) / Windows 10 x64
+# 安装: pip install -r requirements.txt
+
+numpy>=2.0          # 已测 2.2.5 (代码已避开 np.trapz，改用 np.trapezoid)
+scipy>=1.10         # 已测 1.15.3 (curve_fit / differential_evolution / voigt_profile)
+pandas>=2.0         # 已测 2.3.3 (Excel 工作簿多表头解析)
+openpyxl>=3.1       # 已测 3.1.5 (.xlsx 读写；.xls 需要 xlrd，可选)
+matplotlib>=3.7     # 已测 3.10.7 (嵌入式谱图与残差图)
+PyQt6>=6.5          # 已测 6.7.1 (GUI)
+
+# 可选但推荐: 元素数据 (xps_database/data/*.json) 的 JSON Schema 严格校验。
+# 未安装时 loader 退回内置结构检查，仍能拦住未知 type / 缺参数等问题。
+jsonschema>=4.0     # 已测 4.25.0
+
+# 可选: 运行测试套件 (tests/)。未安装时测试文件也可直接 `python tests/xxx.py` 运行。
+# pytest>=7.0

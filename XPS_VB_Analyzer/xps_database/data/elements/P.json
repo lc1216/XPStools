@@ -1,0 +1,296 @@
+{
+  "symbol": "P",
+  "name": "Phosphorus (磷·2p全功能双峰组)",
+  "notes": "xps_database/elements/p.py - P (磷) 专属物理规范与原子级组件 (全功能矩阵版)\n物理规律:\n1. P 2p 属于 p 轨道强自旋裂分体系，裂分能锁定为 0.84 eV (±0.02 eV)；\n2. 2p1/2 与 2p3/2 面积比理论严格锁定为 1 : 2 (branching_ratio = 0.50)；\n3. 覆盖体系: 金属磷化物(M-P)、单质磷(P0/黑磷)、碳磷共价键(C-P)、正磷酸根(PO4)、焦磷酸根(P2O7)、\n   含氟磷酸盐/电解质(LixPOyFz / PF6-) 以及深能级 P 2s 单峰交叉验证通道。",
+  "default_range": [
+    127.0,
+    140.0
+  ],
+  "species": {
+    "P_phosphide": {
+      "name": "M-P 金属磷化物 (2p双峰)",
+      "grid_pos": [
+        0,
+        0
+      ],
+      "type": "doublet_p_p",
+      "line": "2p",
+      "category": "P_state",
+      "branching_ratio": 0.5,
+      "color": [
+        "#475569",
+        "#94a3b8"
+      ],
+      "label_tex": "{pos:.2f} (M-P)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "M-P 2p3/2 初值 (eV):",
+          "val": 129.2,
+          "min": 128.2,
+          "max": 130.0,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "M-P FWHM (eV):",
+          "val": 1.15,
+          "min": 0.6,
+          "max": 2.2,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "裂分能 (Split):",
+          "val": 0.84,
+          "min": 0.8,
+          "max": 0.88,
+          "step": 0.01
+        }
+      ]
+    },
+    "P_elemental": {
+      "name": "P0 单质/黑磷 (2p双峰)",
+      "grid_pos": [
+        0,
+        1
+      ],
+      "type": "doublet_p_p",
+      "line": "2p",
+      "category": "P_state",
+      "branching_ratio": 0.5,
+      "color": [
+        "#0d9488",
+        "#5eead4"
+      ],
+      "label_tex": "{pos:.2f} (P0)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "P0 2p3/2 初值 (eV):",
+          "val": 130.2,
+          "min": 129.7,
+          "max": 131.0,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "P0 FWHM (eV):",
+          "val": 1.1,
+          "min": 0.6,
+          "max": 2.0,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "裂分能 (Split):",
+          "val": 0.84,
+          "min": 0.8,
+          "max": 0.88,
+          "step": 0.01
+        }
+      ]
+    },
+    "P_covalent_C": {
+      "name": "C-P 杂化共价键 (2p双峰)",
+      "grid_pos": [
+        0,
+        2
+      ],
+      "type": "doublet_p_p",
+      "line": "2p",
+      "category": "P_state",
+      "branching_ratio": 0.5,
+      "color": [
+        "#059669",
+        "#34d399"
+      ],
+      "label_tex": "{pos:.2f} (C-P)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "C-P 2p3/2 初值 (eV):",
+          "val": 131.8,
+          "min": 131.2,
+          "max": 132.6,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "C-P FWHM (eV):",
+          "val": 1.25,
+          "min": 0.6,
+          "max": 2.2,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "裂分能 (Split):",
+          "val": 0.84,
+          "min": 0.8,
+          "max": 0.88,
+          "step": 0.01
+        }
+      ]
+    },
+    "PO4": {
+      "name": "PO4 3- 正磷酸根 (2p双峰)",
+      "grid_pos": [
+        1,
+        0
+      ],
+      "type": "doublet_p_p",
+      "line": "2p",
+      "category": "P_state",
+      "branching_ratio": 0.5,
+      "color": [
+        "#0284c7",
+        "#38bdf8"
+      ],
+      "label_tex": "{pos:.2f} (PO4)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "PO4 2p3/2 初值 (eV):",
+          "val": 133.3,
+          "min": 132.7,
+          "max": 133.9,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "PO4 FWHM (eV):",
+          "val": 1.2,
+          "min": 0.6,
+          "max": 2.2,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "裂分能 (Split):",
+          "val": 0.84,
+          "min": 0.8,
+          "max": 0.88,
+          "step": 0.01
+        }
+      ]
+    },
+    "P2O7": {
+      "name": "P2O7 4- 焦磷酸根 (2p双峰)",
+      "grid_pos": [
+        1,
+        1
+      ],
+      "type": "doublet_p_p",
+      "line": "2p",
+      "category": "P_state",
+      "branching_ratio": 0.5,
+      "color": [
+        "#7c3aed",
+        "#a78bfa"
+      ],
+      "label_tex": "{pos:.2f} (P2O7)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "P2O7 2p3/2 初值 (eV):",
+          "val": 134.1,
+          "min": 133.8,
+          "max": 134.8,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "P2O7 FWHM (eV):",
+          "val": 1.25,
+          "min": 0.6,
+          "max": 2.2,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "裂分能 (Split):",
+          "val": 0.84,
+          "min": 0.8,
+          "max": 0.88,
+          "step": 0.01
+        }
+      ]
+    },
+    "P_fluorophosphate": {
+      "name": "P-F / PF6- 氟磷酸盐 (2p双峰)",
+      "grid_pos": [
+        1,
+        2
+      ],
+      "type": "doublet_p_p",
+      "line": "2p",
+      "category": "P_state",
+      "branching_ratio": 0.5,
+      "color": [
+        "#ea580c",
+        "#fb923c"
+      ],
+      "label_tex": "{pos:.2f} (P-F/PF6)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "P-F 2p3/2 初值 (eV):",
+          "val": 135.8,
+          "min": 135.0,
+          "max": 137.2,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "P-F FWHM (eV):",
+          "val": 1.35,
+          "min": 0.7,
+          "max": 2.4,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "裂分能 (Split):",
+          "val": 0.84,
+          "min": 0.8,
+          "max": 0.88,
+          "step": 0.01
+        }
+      ]
+    },
+    "P_2s": {
+      "name": "P 2s 独立能级 (单峰)",
+      "grid_pos": [
+        2,
+        0
+      ],
+      "type": "singlet",
+      "line": "2s",
+      "category": "P_state",
+      "color": [
+        "#b45309",
+        "#fcd34d"
+      ],
+      "label_tex": "{pos:.2f} (P 2s)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "P 2s 峰位初值 (eV):",
+          "val": 190.0,
+          "min": 188.0,
+          "max": 193.0,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "P 2s FWHM (eV):",
+          "val": 1.8,
+          "min": 0.9,
+          "max": 3.2,
+          "step": 0.05
+        }
+      ]
+    }
+  }
+}

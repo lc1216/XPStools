@@ -7,6 +7,8 @@ import datetime
 import numpy as np
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
+from xps_database import get_trapz_func
+
 
 # ==============================================================================
 # 1. 结构化物理参数与实验状态报告生成器
@@ -20,7 +22,7 @@ def generate_detailed_report(ctx):
     line_shape = ctx.get("line_shape", "Symmetric Pseudo-Voigt")
     bg_mode = ctx.get("bg_mode", "Shirley Background")
     evaluated_components = ctx.get("evaluated_components", [])
-    trapz_func = ctx.get("trapz_func", getattr(np, 'trapezoid', getattr(np, 'trapz', np.trapz)))
+    trapz_func = ctx.get("trapz_func") or get_trapz_func()
     fit_x = ctx.get("x", np.array([]))
 
     lines = []
@@ -126,6 +128,25 @@ SUPPORTED_EXPORT_TYPES = [
 ]
 
 
+def resolve_export_handler(selected_filter, file_path):
+    """
+    按用户选中的过滤器解析导出函数。
+
+    必须用**完整过滤器字符串**精确匹配：此前用 startswith(第一段单词) 匹配，而
+    "TXT 综合物理参数与定量报告" 与 "TXT 制表符数据矩阵" 的第一段都是 "TXT"，
+    导致后者永远命中前者，"制表符矩阵" 这个导出格式实际不可达。
+    过滤器为空/不识别时按扩展名兜底。
+    """
+    names = [item[0] for item in SUPPORTED_EXPORT_TYPES]
+    if selected_filter in names:
+        return SUPPORTED_EXPORT_TYPES[names.index(selected_filter)][1]
+
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext in (".txt", ".md"):
+        return export_text_report
+    return lambda ctx, path: export_matrix_data(ctx, path, delimiter=",")
+
+
 def export_fitting_results(parent_widget, fit_context):
     """
     通用导出调度函数：被主程序 xps_app.py 调用，弹出保存对话框并执行写入
@@ -143,22 +164,7 @@ def export_fitting_results(parent_widget, fit_context):
         return
 
     try:
-        # 查找匹配的导出处理函数
-        handler = None
-        for type_name, func in SUPPORTED_EXPORT_TYPES:
-            if selected_filter.startswith(type_name.split(" ")[0]):
-                handler = func
-                break
-        
-        # 兜底判断
-        if handler is None:
-            if file_path.lower().endswith(".txt"):
-                handler = export_text_report
-            elif file_path.lower().endswith(".md"):
-                handler = export_text_report
-            else:
-                handler = lambda ctx, path: export_matrix_data(ctx, path, delimiter=",")
-
+        handler = resolve_export_handler(selected_filter or "", file_path)
         handler(fit_context, file_path)
         QMessageBox.information(
             parent_widget, 

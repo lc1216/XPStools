@@ -1,0 +1,93 @@
+{
+  "symbol": "Br",
+  "name": "Bromine (溴·3d)",
+  "notes": "xps_database/elements/br.py - Br (溴) 专属物理规范 (Br 3d 双峰模型)\n能区窗口: 64.0 ~ 75.0 eV",
+  "default_range": [
+    64.0,
+    75.0
+  ],
+  "species": {
+    "Br_inorganic": {
+      "name": "Br- (无机溴化物/骨架)",
+      "grid_pos": [
+        0,
+        0
+      ],
+      "type": "doublet_d",
+      "line": "3d",
+      "category": "Br_state",
+      "color": [
+        "#0284c7",
+        "#38bdf8"
+      ],
+      "label_tex": "{pos:.2f} (Br-)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "Br- 3d5/2 初值 (eV):",
+          "val": 68.6,
+          "min": 68.0,
+          "max": 69.4,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "FWHM (eV):",
+          "val": 1.25,
+          "min": 0.7,
+          "max": 2.2,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "裂分能 (Split):",
+          "val": 1.05,
+          "min": 1.0,
+          "max": 1.1,
+          "step": 0.01
+        }
+      ]
+    },
+    "Br_organic": {
+      "name": "C-Br (有机溴)",
+      "grid_pos": [
+        1,
+        0
+      ],
+      "type": "doublet_d",
+      "line": "3d",
+      "category": "Br_state",
+      "color": [
+        "#059669",
+        "#34d399"
+      ],
+      "label_tex": "{pos:.2f} (C-Br)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "C-Br 3d5/2 (eV):",
+          "val": 70.4,
+          "min": 69.8,
+          "max": 71.2,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "FWHM (eV):",
+          "val": 1.3,
+          "min": 0.8,
+          "max": 2.2,
+          "step": 0.05
+        },
+        {
+          "id": "split",
+          "label": "裂分能 (Split):",
+          "val": 1.05,
+          "min": 1.0,
+          "max": 1.1,
+          "step": 0.01
+        }
+      ]
+    }
+  }
+}

@@ -2,29 +2,92 @@
 xps_fit_engine.py - XPS 极速拟合引擎 (支持 Cs 逆向重叠双峰与参数锁定版)
 """
 import numpy as np
+import re
 from scipy.optimize import curve_fit, differential_evolution
 import matplotlib.patches as mpatches
 from matplotlib.lines import Line2D
 
 from xps_database import ALL_ELEMENT_MODULES, apply_boundary_taper, get_trapz_func, calculate_valence_ratios
+from xps_database.registry import (
+    SPECIES_TYPES,
+    get_species_type,
+    is_couplable,
+    n_params_for,
+    param_count_map,
+    required_params,
+)
 from xps_line_shapes import get_line_shape_func, symmetric_pseudo_voigt
 
-PARAM_COUNT_MAP = {
-    "singlet": 3,
-    "satellite_single": 3,
-    "biesinger_multiplet": 3,
-    "doublet_p_fe": 4,
-    "doublet_p_p": 5,
-    "doublet_d": 4,
-    "doublet_d_cs": 4,
-    "doublet_d_cs_rev": 4,   # 逆向 4 参数算子: [pos(3d3/2), h(3d3/2), fwhm, split]
-    "doublet_d_ce": 4,
-    "doublet_f": 4,
-    "satellite_p": 5,
-    "satellite_p_fe": 5,
-    "doublet_p": 5,
-    "fe3_mult": 6
-}
+# 参数个数由注册表派生（单一真源）；保留旧名以免调用方大改
+PARAM_COUNT_MAP = param_count_map()
+
+# 引擎能真正求值的 type 集合: 除注册表里"预留/无算子"的类型外都可求值。
+# 数据库自检用它来判断"声明的 type 是否有算子"，从而拦住静默退化为单峰。
+_UNIMPLEMENTED_TYPES = {"doublet_d_cs"}
+SUPPORTED_SPECIES_TYPES = frozenset(SPECIES_TYPES) - _UNIMPLEMENTED_TYPES
+
+# 拟合所需的最少有效数据点数（引擎、UI 预览与拟合前校验共用同一阈值）
+MIN_FIT_POINTS = 10
+
+
+def _header_safe_suffix(text, fallback):
+    """
+    将库中人类可读的子峰后缀 (如 " (v, 3d5/2)") 规范为可安全写入 CSV 表头的 ASCII 片段。
+    np.savetxt 不对字段加引号，含逗号/空格的后缀会直接破坏导出的列结构。
+    """
+    if not text:
+        return fallback
+    cleaned = "".join(
+        ch if (ch.isascii() and (ch.isalnum() or ch == "_")) else "_"
+        for ch in str(text)
+    )
+    while "__" in cleaned:
+        cleaned = cleaned.replace("__", "_")
+    cleaned = cleaned.strip("_")
+    return f"_{cleaned}" if cleaned else fallback
+
+
+def _spec_param_slot(spec, param_id, n_params):
+    """
+    某规格参数在引擎 p 向量(该物种那一段)中的下标。
+
+    引擎约定: p = [pos, 高度, 其余参数按 spec 声明顺序]；高度由初值给出、不参与锁定。
+    例如 doublet_p: [pos, h, fwhm, split, fwhm_fac]；fe3_mult: [pos, h, fwhm, mult_shift, mult_ratio, split]。
+    """
+    if param_id == "pos":
+        return 0
+    others = [p["id"] for p in spec.get("params", []) if p.get("id") != "pos"]
+    if param_id not in others:
+        return None
+    slot = 2 + others.index(param_id)
+    return slot if slot < n_params else None
+
+
+# 支持"高度按父峰比例耦合"的参数布局由注册表给出 (type -> 参数个数)
+from xps_database.registry import SPECIES_TYPES as _SPECIES_TYPES
+
+
+def _is_couplable_satellite(spec_type, n_params):
+    """该 type 的参数布局里是否有"比例"槽位（有才能做主峰耦合）。"""
+    return is_couplable(spec_type, n_params)
+
+
+def _resolve_parent_key(spec, key, available_main_keys):
+    """
+    解析卫星峰的父峰 key（不依赖 active_selection 的字典顺序）。
+
+    1. 规格里显式声明的 parent_key 优先；它没被选入时返回 None（不做模糊猜测）；
+    2. 否则按 key 在 "_sat"/"_Sat" 处切开取前缀，在已选主峰里做**排序后**匹配。
+    """
+    explicit = spec.get("parent_key")
+    if explicit:
+        return explicit if explicit in available_main_keys else None
+
+    prefix = re.split(r"_[Ss]at", key)[0]
+    if prefix == key:
+        return None
+    candidates = sorted(k for k in available_main_keys if k.startswith(prefix))
+    return candidates[0] if candidates else None
 
 
 def _safe_get_parent_heights(main_heights, parent_key, default_tuple):
@@ -65,8 +128,8 @@ def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_ps
         y_5_2 = apply_boundary_taper(x, peak_func(x, pos_5_2, h_5_2, fwhm_5_2))
         
         return y_3_2 + y_5_2, [
-            (y_5_2, " (3d5/2 重叠峰)", col_edge, col_fill, pos_5_2),
-            (y_3_2, " (3d3/2 基准峰)", col_edge, col_fill, pos_3_2)
+            (y_5_2, _header_safe_suffix(" (3d5/2 重叠峰)", "_3d5_2"), col_edge, col_fill, pos_5_2),
+            (y_3_2, _header_safe_suffix(" (3d3/2 基准峰)", "_3d3_2"), col_edge, col_fill, pos_3_2)
         ], 4
 
     # 2. Fe3+ 多重态伴峰算子 (fe3_mult)
@@ -85,16 +148,23 @@ def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_ps
         y1_main = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
         y1_mult = apply_boundary_taper(x, peak_func(x, pos + mult_shift, h * mult_ratio, max(fwhm * 1.1, 0.1)))
 
-        h2 = h * (r_b / max(np.sqrt(ck_fac), 1e-4))
-        y2_main = apply_boundary_taper(x, peak_func(x, pos + split, h2, max(fwhm * ck_fac, 0.1)))
-        y2_mult = apply_boundary_taper(x, peak_func(x, pos + split + mult_shift, h2 * mult_ratio, max(fwhm * ck_fac * 1.1, 0.1)))
+        # branching_ratio = 高BE主峰 : 低BE主峰 的**面积比** → 高度比需乘半峰宽比
+        fwhm_hi = max(fwhm * ck_fac, 0.1)
+        h2 = h * r_b * (fwhm / fwhm_hi)
+        y2_main = apply_boundary_taper(x, peak_func(x, pos + split, h2, fwhm_hi))
+        y2_mult = apply_boundary_taper(x, peak_func(x, pos + split + mult_shift, h2 * mult_ratio,
+                                                    max(fwhm_hi * 1.1, 0.1)))
 
         y_total_comp = y1_main + y1_mult + y2_main + y2_mult
+        # 多重态伴峰的后缀可由规格覆盖: fe3_mult 是 Fe/Mn 共用算子，
+        # 写死 "_713eV_mult" 会让 Mn 2p (641 eV) 的导出表头出现错误能量标记。
+        suffix_v = _header_safe_suffix(spec_info.get("suffix_mult_v"), "_mult_lowBE")
+        suffix_u = _header_safe_suffix(spec_info.get("suffix_mult_u"), "_mult_highBE")
         return y_total_comp, [
             (y1_main, "_2p3_2", col_edge, col_fill, pos),
-            (y1_mult, "_713eV_mult", col_mult_edge, col_mult_fill, pos + mult_shift),
+            (y1_mult, suffix_v, col_mult_edge, col_mult_fill, pos + mult_shift),
             (y2_main, "_2p1_2", col_edge, col_fill, pos + split),
-            (y2_mult, "_727eV_mult", col_mult_edge, col_mult_fill, pos + split + mult_shift),
+            (y2_mult, suffix_u, col_mult_edge, col_mult_fill, pos + split + mult_shift),
         ], 6
 
     # 3. 单峰 / 单峰卫星
@@ -115,14 +185,16 @@ def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_ps
         r_b = float(p[4]) if len(p) > 4 else spec_info.get("branching_ratio", 0.50)
         ffac = spec_info.get("ck_broadening", 1.18)
 
-        h2 = h * (r_b / max(np.sqrt(ffac), 1e-4))
+        # r_b = 高BE峰 : 低BE峰 的**面积比** → 高度比须乘半峰宽比 (旧写法 /sqrt(ffac)
+        # 使面积比变成 r_b*sqrt(ffac)，Fe 2p 偏高约 12%、Co 2p 约 17%)
+        fwhm_hi = max(fwhm * ffac, 0.1)
+        h2 = h * r_b * (fwhm / fwhm_hi)
         y1 = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
-        y2 = apply_boundary_taper(x, peak_func(x, pos + split, h2, max(fwhm * ffac, 0.1)))
+        y2 = apply_boundary_taper(x, peak_func(x, pos + split, h2, fwhm_hi))
         return y1 + y2, [
             (y1, "_2p3_2", col_edge, col_fill, pos),
             (y2, "_2p1_2", col_edge, col_fill, pos + split)
         ], 5
-
     # 5. 铁传统主双峰 (doublet_p_fe)
     elif spec_type == "doublet_p_fe":
         pos = float(p[0])
@@ -132,13 +204,75 @@ def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_ps
         ffac = ffac_default
         r_b = spec_info.get("branching_ratio", 0.55)
 
-        h2 = h * (r_b / max(np.sqrt(ffac), 1e-4))
+        fwhm_hi = max(fwhm * ffac, 0.1)
+        h2 = h * r_b * (fwhm / fwhm_hi)
         y1 = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
-        y2 = apply_boundary_taper(x, peak_func(x, pos + split, h2, max(fwhm * ffac, 0.1)))
+        y2 = apply_boundary_taper(x, peak_func(x, pos + split, h2, fwhm_hi))
         return y1 + y2, [
             (y1, "_2p3_2", col_edge, col_fill, pos),
             (y2, "_2p1_2", col_edge, col_fill, pos + split)
         ], 4
+
+    # 5b. 通用 d 轨道自旋双峰 (3d / 4d / 5d: 低结合能主峰 j=5/2, 高结合能伴峰 j=3/2)
+    #     面积比约定 = 高BE : 低BE = 4 : 6 = 0.6667 (自旋简并度 2j+1 之比)
+    elif spec_type in ("doublet_d", "doublet_d_ce"):
+        pos = float(p[0])
+        h = max(float(p[1]), 0.0)
+        fwhm = max(float(p[2]), 0.1)
+        split = float(p[3])
+        r_b = float(spec_info.get("branching_ratio", 0.6667))
+        ffac = float(spec_info.get("ck_broadening", 1.0))
+        fwhm_hi = max(fwhm * ffac, 0.1)
+        h_hi = h * r_b * (fwhm / fwhm_hi)          # 面积比 → 高度比
+
+        y_lo = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
+        y_hi = apply_boundary_taper(x, peak_func(x, pos + split, h_hi, fwhm_hi))
+        return y_lo + y_hi, [
+            (y_lo, _header_safe_suffix(spec_info.get("suffix_v"), "_d5_2"),
+             col_edge, col_fill, pos),
+            (y_hi, _header_safe_suffix(spec_info.get("suffix_u"), "_d3_2"),
+             col_edge, col_fill, pos + split)
+        ], 4
+
+    # 5c. 通用 f 轨道自旋双峰 (4f: 低结合能主峰 j=7/2, 高结合能伴峰 j=5/2)
+    #     面积比约定 = 高BE : 低BE = 6 : 8 = 0.75
+    elif spec_type == "doublet_f":
+        pos = float(p[0])
+        h = max(float(p[1]), 0.0)
+        fwhm = max(float(p[2]), 0.1)
+        split = float(p[3])
+        r_b = float(spec_info.get("branching_ratio", 0.75))
+        ffac = float(spec_info.get("ck_broadening", 1.0))
+        fwhm_hi = max(fwhm * ffac, 0.1)
+        h_hi = h * r_b * (fwhm / fwhm_hi)
+
+        y_lo = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
+        y_hi = apply_boundary_taper(x, peak_func(x, pos + split, h_hi, fwhm_hi))
+        return y_lo + y_hi, [
+            (y_lo, _header_safe_suffix(spec_info.get("suffix_v"), "_f7_2"),
+             col_edge, col_fill, pos),
+            (y_hi, _header_safe_suffix(spec_info.get("suffix_u"), "_f5_2"),
+             col_edge, col_fill, pos + split)
+        ], 4
+
+    # 5d. 通用 p 轨道自旋双峰 (2p: 低结合能主峰 j=3/2, 高结合能伴峰 j=1/2)
+    #     面积比约定 = 高BE : 低BE = 2 : 4 = 0.5；高BE 伴峰寿命展宽由参数 p[4] (fwhm_fac) 给出
+    elif spec_type == "doublet_p":
+        pos = float(p[0])
+        h = max(float(p[1]), 0.0)
+        fwhm = max(float(p[2]), 0.1)
+        split = float(p[3])
+        ffac = float(p[4]) if len(p) > 4 else float(spec_info.get("ck_broadening", 1.2))
+        r_b = float(spec_info.get("branching_ratio", 0.5))
+        fwhm_hi = max(fwhm * max(ffac, 1e-4), 0.1)
+        h_hi = h * r_b * (fwhm / fwhm_hi)
+
+        y_lo = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
+        y_hi = apply_boundary_taper(x, peak_func(x, pos + split, h_hi, fwhm_hi))
+        return y_lo + y_hi, [
+            (y_lo, "_p3_2", col_edge, col_fill, pos),
+            (y_hi, "_p1_2", col_edge, col_fill, pos + split)
+        ], 5
 
     # 6. 金属左右解耦双峰卫星 (satellite_p, satellite_p_fe)
     elif spec_type in ("satellite_p", "satellite_p_fe"):
@@ -194,7 +328,7 @@ def evaluate_atomic_component(spec_type, x, p, spec_info, peak_func=symmetric_ps
 
     # 默认兜底
     else:
-        n_c = PARAM_COUNT_MAP.get(spec_type, 3)
+        n_c = n_params_for(spec_type)
         pos, h, fwhm = float(p[0]), max(float(p[1]), 0.0), max(float(p[2]), 0.1)
         y_sub = apply_boundary_taper(x, peak_func(x, pos, h, fwhm))
         return y_sub, [(y_sub, "", col_edge, col_fill, pos)], n_c
@@ -211,12 +345,15 @@ def assemble_fit_parameters(active_selection, param_values_dict, max_y, fixed_fl
     p0 = []
     bounds_lower = []
     bounds_upper = []
-    h_upper_limit = max(max_y * 4.0, 500.0)
+    param_slots = []            # [{index, key, value}] 用于统一处理“锁定”
+    # 高度量纲必须随数据量级缩放: 旧实现写死绝对计数 (上界 500、初值下限 10)，
+    # 遇到归一化 a.u. 数据 (max_y≈1) 时初值高度会是数据的 10 倍，优化极易跑到边界。
+    h_scale = float(max_y) if float(max_y) > 0 else 1.0
+    h_upper_limit = h_scale * 4.0
 
-    def apply_fix_bounds(param_key, val, lower_orig, upper_orig):
-        if fixed_flags_dict.get(param_key, False):
-            return val - 1e-4, val + 1e-4
-        return lower_orig, upper_orig
+    def height_init(fraction):
+        """高度初值 = 数据量级的固定比例（无绝对计数下限）。"""
+        return float(min(max(h_scale * fraction, 0.0), h_upper_limit * 0.8))
 
     for sym, keys in active_selection.items():
         mod = ALL_ELEMENT_MODULES.get(sym)
@@ -225,7 +362,7 @@ def assemble_fit_parameters(active_selection, param_values_dict, max_y, fixed_fl
             if key not in mod.SPECIES_DEFINITIONS: continue
             spec = mod.SPECIES_DEFINITIONS[key]
             s_type = spec["type"]
-            n_params = PARAM_COUNT_MAP.get(s_type, 3)
+            n_params = n_params_for(s_type)     # 未注册的 type 直接抛错，不再静默按 3 处理
             prefix = f"{sym}_{key}_"
 
             pos_cfg = next((p for p in spec["params"] if p["id"] == "pos"), None)
@@ -234,17 +371,17 @@ def assemble_fit_parameters(active_selection, param_values_dict, max_y, fixed_fl
             pos_val = float(param_values_dict.get(prefix + "pos", pos_cfg["val"] if pos_cfg else 0.0))
             fwhm_val = float(param_values_dict.get(prefix + "fwhm", fwhm_cfg["val"] if fwhm_cfg else 1.2))
 
-            is_satellite = (s_type in ("satellite_p", "satellite_p_fe", "satellite_single")) or \
-                           (spec.get("category") in ("Fe_sat", "Co_sat", "Ni_sat", "C_sat")) or \
-                           ("sat" in key.lower())
+            # 卫星判定完全依据"库中是否显式声明父峰" + 参数布局是否可耦合，
+            # 不再靠 key 里是否含 "sat" 这类关键字猜测（曾导致父峰随勾选顺序漂移）。
+            is_satellite = bool(spec.get("parent_key")) and _is_couplable_satellite(s_type, n_params)
 
             species_list.append({
                 "sym": sym, "key": key, "spec": spec, "type": s_type,
                 "n_params": n_params, "is_sat": is_satellite
             })
 
-            pos_low, pos_up = apply_fix_bounds(prefix + "pos", pos_val, float(pos_cfg["min"]), float(pos_cfg["max"]))
-            fwhm_low, fwhm_up = apply_fix_bounds(prefix + "fwhm", fwhm_val, float(fwhm_cfg["min"]), float(fwhm_cfg["max"]))
+            pos_low, pos_up = float(pos_cfg["min"]), float(pos_cfg["max"])
+            fwhm_low, fwhm_up = float(fwhm_cfg["min"]), float(fwhm_cfg["max"])
 
             # 3 参数类型
             if n_params == 3:
@@ -256,7 +393,7 @@ def assemble_fit_parameters(active_selection, param_values_dict, max_y, fixed_fl
                     bounds_lower.extend([pos_low, 0.0, fwhm_low])
                     bounds_upper.extend([pos_up, sat_max, fwhm_up])
                 else:
-                    h_init = np.clip(max_y * 0.6, 10.0, h_upper_limit * 0.8)
+                    h_init = height_init(0.6)
                     p0.extend([pos_val, h_init, fwhm_val])
                     bounds_lower.extend([pos_low, 0.0, fwhm_low])
                     bounds_upper.extend([pos_up, h_upper_limit, fwhm_up])
@@ -265,10 +402,10 @@ def assemble_fit_parameters(active_selection, param_values_dict, max_y, fixed_fl
             elif n_params == 4:
                 split_cfg = next((p for p in spec["params"] if p["id"] == "split"), None)
                 split_val = float(param_values_dict.get(prefix + "split", split_cfg["val"] if split_cfg else 13.98))
-                split_low, split_up = apply_fix_bounds(prefix + "split", split_val, float(split_cfg["min"]), float(split_cfg["max"]))
+                split_low, split_up = float(split_cfg["min"]), float(split_cfg["max"])
 
                 # 若为 Cs 逆向基准峰，初值赋予合适高度
-                h_init = np.clip(max_y * 0.35 if s_type == "doublet_d_cs_rev" else max_y * 0.65, 10.0, h_upper_limit * 0.8)
+                h_init = height_init(0.35 if s_type == "doublet_d_cs_rev" else 0.65)
                 p0.extend([pos_val, h_init, fwhm_val, split_val])
                 bounds_lower.extend([pos_low, 0.0, fwhm_low, split_low])
                 bounds_upper.extend([pos_up, h_upper_limit, fwhm_up, split_up])
@@ -277,10 +414,10 @@ def assemble_fit_parameters(active_selection, param_values_dict, max_y, fixed_fl
             elif n_params == 5:
                 split_cfg = next((p for p in spec["params"] if p["id"] == "split"), None)
                 split_val = float(param_values_dict.get(prefix + "split", split_cfg["val"] if split_cfg else 15.6))
-                split_low, split_up = apply_fix_bounds(prefix + "split", split_val, float(split_cfg["min"]), float(split_cfg["max"]))
+                split_low, split_up = float(split_cfg["min"]), float(split_cfg["max"])
 
                 if s_type == "doublet_p_p":
-                    h_init = np.clip(max_y * 0.65, 10.0, h_upper_limit * 0.8)
+                    h_init = height_init(0.65)
                     r_bounds = spec.get("branching_ratio_bounds", (0.45, 0.58))
                     r_init = np.clip(float(spec.get("branching_ratio", 0.52)), r_bounds[0] + 1e-3, r_bounds[1] - 1e-3)
                     p0.extend([pos_val, h_init, fwhm_val, split_val, r_init])
@@ -298,7 +435,7 @@ def assemble_fit_parameters(active_selection, param_values_dict, max_y, fixed_fl
                 else:
                     ffac_cfg = next((p for p in spec["params"] if p["id"] == "fwhm_fac"), None)
                     ffac_val = float(param_values_dict.get(prefix + "fwhm_fac", ffac_cfg["val"] if ffac_cfg else 1.2))
-                    h_init = np.clip(max_y * 0.6, 10.0, h_upper_limit * 0.8)
+                    h_init = height_init(0.6)
                     p0.extend([pos_val, h_init, fwhm_val, split_val, ffac_val])
                     bounds_lower.extend([pos_low, 0.0, fwhm_low, split_low, float(ffac_cfg["min"])])
                     bounds_upper.extend([pos_up, h_upper_limit, fwhm_up, split_up, float(ffac_cfg["max"])])
@@ -309,17 +446,39 @@ def assemble_fit_parameters(active_selection, param_values_dict, max_y, fixed_fl
                 mratio_cfg = next((p for p in spec["params"] if p["id"] == "mult_ratio"), None)
                 split_cfg = next((p for p in spec["params"] if p["id"] == "split"), None)
 
-                h_init = np.clip(max_y * 0.5, 10.0, h_upper_limit * 0.8)
+                h_init = height_init(0.5)
                 shift_val = float(param_values_dict.get(prefix + "mult_shift", shift_cfg["val"] if shift_cfg else 1.80))
                 mratio_val = float(param_values_dict.get(prefix + "mult_ratio", mratio_cfg["val"] if mratio_cfg else 0.35))
                 split_val = float(param_values_dict.get(prefix + "split", split_cfg["val"] if split_cfg else 13.55))
 
-                shift_low, shift_up = apply_fix_bounds(prefix + "mult_shift", shift_val, float(shift_cfg["min"]), float(shift_cfg["max"]))
-                split_low, split_up = apply_fix_bounds(prefix + "split", split_val, float(split_cfg["min"]), float(split_cfg["max"]))
+                shift_low, shift_up = float(shift_cfg["min"]), float(shift_cfg["max"])
+                split_low, split_up = float(split_cfg["min"]), float(split_cfg["max"])
 
                 p0.extend([pos_val, h_init, fwhm_val, shift_val, mratio_val, split_val])
                 bounds_lower.extend([pos_low, 0.0, fwhm_low, shift_low, float(mratio_cfg["min"]), split_low])
                 bounds_upper.extend([pos_up, h_upper_limit, fwhm_up, shift_up, float(mratio_cfg["max"]), split_up])
+
+            # 登记本物种每个可锁定参数在 p 向量中的位置，交给下方统一收口
+            chunk_start = len(p0) - n_params
+            for param in spec.get("params", []):
+                slot = _spec_param_slot(spec, param["id"], n_params)
+                if slot is None:
+                    continue
+                param_slots.append({
+                    "index": chunk_start + slot,
+                    "key": prefix + param["id"],
+                    "value": float(param_values_dict.get(prefix + param["id"], param["val"])),
+                })
+
+    # 统一处理“锁定”: 凡勾选锁定的参数，优化区间收口到 [值 ± 1e-4]。
+    # 旧实现只在 pos/fwhm/split/mult_shift 四处调用 apply_fix_bounds，
+    # 于是 fwhm_fac、mult_ratio 的“锁定”被静默忽略（UI 却给每个参数都画了复选框）。
+    for entry in param_slots:
+        if not fixed_flags_dict.get(entry["key"], False):
+            continue
+        idx = entry["index"]
+        bounds_lower[idx] = entry["value"] - 1e-4
+        bounds_upper[idx] = entry["value"] + 1e-4
 
     p0_safe = [
         float(np.clip(val, low + 1e-5, up - 1e-5))
@@ -328,19 +487,36 @@ def assemble_fit_parameters(active_selection, param_values_dict, max_y, fixed_fl
     return species_list, p0_safe, (bounds_lower, bounds_upper)
 
 
+def build_fit_target(fit_x, fit_y, fit_bg):
+    """
+    构造拟合目标与 Poisson 权重。
+
+    - 目标 = 两端收敛后的 (原始 - 背景)，**不做负值截断**：`maximum(y-bg, 0)` 会把基线附近的
+      负起伏全部抹平，等效于给目标加了一个正偏置（实测纯噪声数据能拟合出 +6 counts 的假峰）；
+    - sigma = sqrt(max(y, 1)) 为 Poisson 计数误差，仅用于报告里的约化 χ² 指示，
+      **不参与优化**（理由见 execute_xps_fit 内的实测说明）。
+    """
+    y = np.asarray(fit_y, dtype=np.float64)
+    bg = np.asarray(fit_bg, dtype=np.float64)
+    y_net = apply_boundary_taper(fit_x, y - bg)
+    sigma = np.sqrt(np.maximum(y, 1.0))
+    return y_net, sigma
+
+
 # ==============================================================================
 # 2. 拟合执行与优化核心
 # ==============================================================================
 def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
                      line_shape_name, bg_mode_name, charge_shift=0.0, algorithm="curve_fit",
                      fixed_flags_dict=None):
-    if fit_x is None or len(fit_x) < 10:
-        raise ValueError("有效拟合点数过少 (至少需 10 个有效数据点)")
+    if fit_x is None or len(fit_x) < MIN_FIT_POINTS:
+        raise ValueError(f"有效拟合点数过少 (至少需 {MIN_FIT_POINTS} 个有效数据点)")
 
     active_peak_func = get_line_shape_func(line_shape_name)
-    y_net_raw = np.maximum(fit_y - fit_bg, 0.0)
-    y_net = apply_boundary_taper(fit_x, y_net_raw)
+    y_net, y_sigma = build_fit_target(fit_x, fit_y, fit_bg)
     max_y = float(np.max(y_net))
+    if not np.isfinite(max_y) or max_y <= 0.0:
+        max_y = float(np.max(np.abs(y_net))) or 1.0
 
     species_list, p0, bounds = assemble_fit_parameters(
         active_selection, param_values_dict, max_y, fixed_flags_dict=fixed_flags_dict
@@ -376,18 +552,9 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
             p_slice = list(params[idx : idx + n_p])
 
             if item.get("is_sat", False):
-                parent_key = item["spec"].get("parent_key")
-                if not parent_key:
-                    k_lower = item["key"].lower()
-                    if "fe2" in k_lower: parent_key = "Fe2+_main"
-                    elif "fe3" in k_lower: parent_key = "Fe3+_main"
-                    elif "co2" in k_lower: parent_key = "Co2+_main"
-                    elif "co3" in k_lower: parent_key = "Co3+_main"
-                    elif "c_sat" in k_lower or "pi" in k_lower: parent_key = "C_sp2"
-                    else:
-                        parent_key = next((k for k in main_heights if k.startswith(item["sym"])), None)
-
-                h_parent_r, h_parent_l = _safe_get_parent_heights(main_heights, parent_key, (max_y * 0.5, max_y * 0.25))
+                parent_key = _resolve_parent_key(item["spec"], item["key"], main_heights)
+                h_parent_r, h_parent_l = _safe_get_parent_heights(
+                    main_heights, parent_key, (max_y, max_y * 0.5))
 
                 if s_type in ("satellite_p", "satellite_p_fe") and n_p >= 5:
                     ratio_r = p_slice[1]
@@ -407,23 +574,30 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
 
     bounds_lower, bounds_upper = bounds
     popt = None
+    de_bounds = list(zip(bounds_lower, bounds_upper))
 
+    def sse(p):
+        """DE 与 curve_fit 必须优化同一个目标（不加权残差平方和，见下方说明）。"""
+        return float(np.sum((y_net - dynamic_composite_model(fit_x, *p)) ** 2))
+
+    # 拟合使用**不加权**最小二乘: 理论上 Poisson 加权 (1/y) 对计数数据最优，但实测在
+    # 本工具的真实场景下反而更差 —— 模型无法完美描述峰尾/基线，加权会把峰形参数
+    # (如 2p1/2 展宽因子) 拽去补偿基线失配: 同一基准上不加权恢复 1.143 (真值 1.15)，
+    # 加权只恢复 1.038。故仅在报告里用 Poisson 权重给出约化 χ² 作为拟合优度指示。
     try:
         if algorithm == "differential_evolution":
-            de_bounds = list(zip(bounds_lower, bounds_upper))
-            def de_obj(p):
-                return np.sum((y_net - dynamic_composite_model(fit_x, *p)) ** 2)
-            res = differential_evolution(de_obj, de_bounds, maxiter=15, popsize=5, polish=True, seed=42)
+            res = differential_evolution(sse, de_bounds, maxiter=15, popsize=5,
+                                         polish=True, seed=42)
             popt = res.x
         elif algorithm == "hybrid_de_lm":
-            de_bounds = list(zip(bounds_lower, bounds_upper))
-            def de_obj(p):
-                return np.sum((y_net - dynamic_composite_model(fit_x, *p)) ** 2)
-            res = differential_evolution(de_obj, de_bounds, maxiter=10, popsize=4, polish=False, seed=42)
+            res = differential_evolution(sse, de_bounds, maxiter=10, popsize=4,
+                                         polish=False, seed=42)
             popt_global = np.clip(res.x, [b[0]+1e-5 for b in de_bounds], [b[1]-1e-5 for b in de_bounds])
-            popt, _ = curve_fit(dynamic_composite_model, fit_x, y_net, p0=popt_global, bounds=bounds, maxfev=2500)
+            popt, _ = curve_fit(dynamic_composite_model, fit_x, y_net, p0=popt_global,
+                                bounds=bounds, maxfev=2500)
         else:
-            popt, _ = curve_fit(dynamic_composite_model, fit_x, y_net, p0=p0, bounds=bounds, maxfev=2500)
+            popt, _ = curve_fit(dynamic_composite_model, fit_x, y_net, p0=p0,
+                                bounds=bounds, maxfev=2500)
     except Exception as e:
         raise RuntimeError(f"优化求解中断: {str(e)}。建议在左侧微调初值或重置背景。")
 
@@ -451,18 +625,9 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
     for item in species_list:
         n_p = item["n_params"]
         if item.get("is_sat", False):
-            parent_key = item["spec"].get("parent_key")
-            if not parent_key:
-                k_lower = item["key"].lower()
-                if "fe2" in k_lower: parent_key = "Fe2+_main"
-                elif "fe3" in k_lower: parent_key = "Fe3+_main"
-                elif "co2" in k_lower: parent_key = "Co2+_main"
-                elif "co3" in k_lower: parent_key = "Co3+_main"
-                elif "c_sat" in k_lower or "pi" in k_lower: parent_key = "C_sp2"
-                else:
-                    parent_key = next((k for k in main_heights_final if k.startswith(item["sym"])), None)
-
-            h_parent_r, h_parent_l = _safe_get_parent_heights(main_heights_final, parent_key, (max_y * 0.5, max_y * 0.25))
+            parent_key = _resolve_parent_key(item["spec"], item["key"], main_heights_final)
+            h_parent_r, h_parent_l = _safe_get_parent_heights(
+                main_heights_final, parent_key, (max_y, max_y * 0.5))
 
             if item["type"] in ("satellite_p", "satellite_p_fe") and n_p >= 5:
                 popt_actual[idx + 1] = h_parent_r * popt[idx + 1]
@@ -479,7 +644,9 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
     ss_tot = np.sum((fit_y - np.mean(fit_y)) ** 2)
     r_squared = 1.0 - (ss_res / max(ss_tot, 1e-12))
 
-    weights = 1.0 / np.maximum(fit_y, 1.0)
+    # 约化 χ² 采用 Poisson 计数权重 (1/y)：作为"拟合是否在计数噪声范围内"的优度指示，
+    # 与优化目标无关（拟合本身用不加权最小二乘，理由见上方说明）。
+    weights = 1.0 / np.maximum(y_sigma, 1e-9) ** 2
     chi_squared = np.sum(weights * (residuals ** 2))
     dof = max(len(fit_x) - len(popt), 1)
     red_chi_squared = chi_squared / dof
@@ -526,6 +693,11 @@ def execute_xps_fit(fit_x, fit_y, fit_bg, active_selection, param_values_dict,
 
         c_edge, c_fill = spec.get("color", ('#0284c7', '#38bdf8'))
         legend_custom_handles.append(mpatches.Patch(facecolor=c_fill, edgecolor=c_edge, alpha=0.6, label=spec["name"]))
+
+        if item.get("is_sat") and not _resolve_parent_key(spec, item["key"], main_heights_final):
+            report_sections.append(
+                f"  ⚠ {spec['name']}: 未选入其主峰 ({spec.get('parent_key')})，"
+                "已按整体最大强度参考耦合，建议同时选中主峰以获得物理正确的伴峰比例")
         
         main_pos = popt_actual[idx]
         if s_type == "doublet_p_p":

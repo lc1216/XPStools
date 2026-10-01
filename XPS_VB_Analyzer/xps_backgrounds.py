@@ -9,6 +9,18 @@ import numpy as np
 # 1. 核心非弹性背景算法
 # ==============================================================================
 
+def _linear_in_x(x_seg, y_left, y_right):
+    """
+    在 x 上做线性插值 (而不是在数组下标上)。
+
+    旧写法 np.linspace(l, r, len(x)) 假设 x 等间距；对于非等间距/拼接过的数据，
+    画出来的"直线"在 x 上是折线，会导致背景扣除出现台阶。
+    """
+    if x_seg.size < 2 or x_seg[-1] == x_seg[0]:
+        return np.full(x_seg.size, 0.5 * (y_left + y_right), dtype=float)
+    return np.interp(x_seg, [x_seg[0], x_seg[-1]], [y_left, y_right])
+
+
 def compute_iterative_shirley_bg(x, y, max_iters=30, tol=1e-5, window=7, bg_offset=0.0):
     """
     标准两端自洽迭代 Shirley 背景扣除算法 (Iterative Shirley)
@@ -23,16 +35,23 @@ def compute_iterative_shirley_bg(x, y, max_iters=30, tol=1e-5, window=7, bg_offs
     l_val = np.mean(y_s[:w])
     r_val = np.mean(y_s[-w:])
     
-    b_s = np.linspace(l_val, r_val, len(x_s))
+    b_s = _linear_in_x(x_s, l_val, r_val)
     
     for _ in range(max_iters):
         b_old = b_s.copy()
         y_active = np.maximum(y_s - b_s, 0)
         cum = np.cumsum(y_active[::-1])[::-1]
         tot = cum[0]
-        
+
         if tot > 0:
-            b_s = r_val + (l_val - r_val) * (cum / tot)
+            # 用 (cum - cum[-1]) 归一化，使最后一个点严格落在 r_val 上
+            # (旧写法 cum/tot 的末点残量会让右端略高于端点均值)
+            num = cum - cum[-1]
+            den = tot - cum[-1]
+            if den > 0:
+                b_s = r_val + (l_val - r_val) * (num / den)
+            else:
+                b_s = np.linspace(l_val, r_val, len(x_s))
         else:
             b_s = np.linspace(l_val, r_val, len(x_s))
             
@@ -90,7 +109,7 @@ def compute_custom_anchored_shirley_bg(x, y, anchor_points, max_iters=30, tol=1e
         x_seg = x_sorted[mask]
         y_seg = y_sorted[mask]
 
-        b_seg = np.linspace(y_left, y_right, len(x_seg))
+        b_seg = _linear_in_x(x_seg, y_left, y_right)
 
         for _ in range(max_iters):
             b_old = b_seg.copy()
@@ -99,9 +118,14 @@ def compute_custom_anchored_shirley_bg(x, y, anchor_points, max_iters=30, tol=1e
             tot = cum[0]
 
             if tot > 0:
-                b_seg = y_right + (y_left - y_right) * (cum / tot)
+                num = cum - cum[-1]
+                den = tot - cum[-1]
+                if den > 0:
+                    b_seg = y_right + (y_left - y_right) * (num / den)
+                else:
+                    b_seg = _linear_in_x(x_seg, y_left, y_right)
             else:
-                b_seg = np.linspace(y_left, y_right, len(x_seg))
+                b_seg = _linear_in_x(x_seg, y_left, y_right)
 
             if np.max(np.abs(b_seg - b_old)) < tol:
                 break
@@ -162,7 +186,7 @@ def compute_linear_bg(x, y, window=7, bg_offset=0.0):
     l_val = np.mean(y_s[:w])
     r_val = np.mean(y_s[-w:])
     
-    b_s = np.linspace(l_val, r_val, len(x_s)) + bg_offset
+    b_s = _linear_in_x(x_s, l_val, r_val) + bg_offset
     bg = np.zeros_like(y)
     bg[idx] = b_s
     return bg

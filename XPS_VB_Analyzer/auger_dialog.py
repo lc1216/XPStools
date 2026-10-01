@@ -12,6 +12,8 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt
 
+from ui_theme import apply_theme
+
 # 常见元素特征修正俄歇参数数据库 (α' / eV)
 AUGER_REFERENCE_DATABASE = {
     "Cu (铜·Cu 2p3/2 & Cu LMM)": {
@@ -65,6 +67,8 @@ AUGER_REFERENCE_DATABASE = {
 class AugerParameterDialog(QDialog):
     def __init__(self, current_be=None, parent=None):
         super().__init__(parent)
+        from PyQt6.QtWidgets import QApplication
+        apply_theme(QApplication.instance())      # 独立打开对话框时也要有主题（幂等）
         self.setWindowTitle("XPS 俄歇参数与修正俄歇参数 (α / α') 分析计算器")
         self.resize(760, 580)
         self.current_imported_be = current_be
@@ -99,7 +103,7 @@ class AugerParameterDialog(QDialog):
 
         if self.current_imported_be:
             lbl_imported = QLabel(f"(已自当前拟合峰提取: {self.current_imported_be:.2f} eV)")
-            lbl_imported.setStyleSheet("color: #059669; font-size: 11px;")
+            lbl_imported.setProperty("class", "ok")
             pe_box.addWidget(lbl_imported)
 
         # 俄歇峰输入模式
@@ -127,10 +131,10 @@ class AugerParameterDialog(QDialog):
         res_layout = QFormLayout()
 
         self.lbl_alpha_classic = QLabel("—")
-        self.lbl_alpha_classic.setStyleSheet("font-size: 14px; font-weight: bold; color: #0284c7;")
+        self.lbl_alpha_classic.setProperty("class", "metric")
 
         self.lbl_alpha_modified = QLabel("—")
-        self.lbl_alpha_modified.setStyleSheet("font-size: 17px; font-weight: bold; color: #b45309;")
+        self.lbl_alpha_modified.setProperty("class", "metric-hero")
 
         res_layout.addRow("经典俄歇参数 α (KE_Auger - KE_PE):", self.lbl_alpha_classic)
         res_layout.addRow("修正俄歇参数 α' (BE_PE + KE_Auger):", self.lbl_alpha_modified)
@@ -149,7 +153,7 @@ class AugerParameterDialog(QDialog):
         # 4. 底部操作栏
         btn_box = QHBoxLayout()
         self.btn_copy_report = QPushButton("复制俄歇分析结论至剪贴板")
-        self.btn_copy_report.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 6px;")
+        self.btn_copy_report.setProperty("class", "primary")
         self.btn_copy_report.clicked.connect(self.copy_result)
 
         btn_close = QPushButton("关闭")

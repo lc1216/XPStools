@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xps-vb-analyzer.local/schema/element.schema.json",
+  "title": "XPS 元素物理规范 (xps_database/data/elements/<Symbol>.json)",
+  "description": "每个元素一个文件。字段采用 additionalProperties:false 严格校验，新增字段必须在此登记。物种 type 的合法取值由 xps_database/registry.py 的 SPECIES_TYPES 定义（这里不重复枚举，避免两处漂移）。",
+  "type": "object",
+  "required": ["symbol", "name", "default_range", "species"],
+  "additionalProperties": false,
+  "properties": {
+    "symbol": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 3,
+      "description": "元素符号，同时也是 RSF 查表键"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "元素显示名，如 'Iron (铁·2p)'"
+    },
+    "notes": {
+      "type": "string",
+      "description": "该元素模块的物理说明（能区选择理由、裂分/面积比依据、参考文献）；迁移前写在 .py 模块的文档串里"
+    },
+    "default_range": {
+      "type": "array",
+      "description": "专家给定的默认分析区间 [lo, hi] (eV)，含背景余量；同模块多能区时由 ranges.py 按物种重新解析",
+      "items": { "type": "number" },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "species": {
+      "type": "object",
+      "minProperties": 1,
+      "description": "化学态/分峰物种定义，键为物种 key（如 'Fe2+_main'）",
+      "additionalProperties": { "$ref": "#/$defs/species" }
+    }
+  },
+  "$defs": {
+    "hexColor": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "param": {
+      "type": "object",
+      "required": ["id", "label", "val", "min", "max"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "参数 id；必需项由 registry.SpeciesType.required_params 规定",
+          "enum": ["pos", "fwhm", "split", "mult_shift", "mult_ratio", "fwhm_fac"]
+        },
+        "label": { "type": "string", "minLength": 1 },
+        "val": { "type": "number" },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "step": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "species": {
+      "type": "object",
+      "required": ["name", "type", "category", "grid_pos", "color", "params"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "显示名（会出现在图例、报告、导出表头）"
+        },
+        "type": {
+          "type": "string",
+          "description": "分峰算子类型，必须已在 registry.SPECIES_TYPES 注册且在引擎中有对应算子"
+        },
+        "line": {
+          "type": "string",
+          "pattern": "^[1-6][spdf]$",
+          "description": "该物种所属的芯能级谱线（如 '2p'/'3d'/'4f'）。按谱线 RSF 定量用它分组；缺失时该元素回退元素级因子（报告里会标注）"
+        },
+        "category": {
+          "type": "string",
+          "description": "分类标签，如 'Fe_state' / 'Fe_sat'（用于 UI 归类）"
+        },
+        "grid_pos": {
+          "type": "array",
+          "description": "周期表/化学态对话框中的网格位置 [row, col]，同元素内不得重复",
+          "items": { "type": "integer", "minimum": 0 },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "color": {
+          "type": "array",
+          "description": "[边线色, 填充色]",
+          "items": { "$ref": "#/$defs/hexColor" },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "color_mult": {
+          "type": "array",
+          "description": "多重态伴峰配色 [边线色, 填充色]（fe3_mult 使用）",
+          "items": { "$ref": "#/$defs/hexColor" },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "params": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "$ref": "#/$defs/param" }
+        },
+        "label_tex": {
+          "type": "string",
+          "description": "图上标注模板，如 '{pos:.2f} (Fe2+)'"
+        },
+        "parent_key": {
+          "type": "string",
+          "description": "卫星峰的父峰 key（必须指向同元素内已存在的物种）；只有参数布局含比例槽位的 type 会真正耦合"
+        },
+        "sat_ratio_max": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "description": "卫星峰高度相对父峰高度的物理上限"
+        },
+        "branching_ratio": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 2,
+          "description": "自旋轨道分裂：高结合能峰面积 : 低结合能峰面积"
+        },
+        "branching_ratio_bounds": {
+          "type": "array",
+          "description": "当分支比作为拟合量时的上下限 [lo, hi]",
+          "items": { "type": "number" },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "ck_broadening": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "高结合能伴峰相对低结合能峰的展宽比 (Coster-Kronig)"
+        },
+        "suffix_v": { "type": "string", "description": "低结合能子峰的导出/表头后缀" },
+        "suffix_u": { "type": "string", "description": "高结合能子峰的后缀" },
+        "suffix_mult_v": { "type": "string", "description": "多重态低能伴峰后缀" },
+        "suffix_mult_u": { "type": "string", "description": "多重态高能伴峰后缀" }
+      }
+    }
+  }
+}

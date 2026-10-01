@@ -44,6 +44,76 @@ def validate_and_clean_dataset(name, x_raw, y_raw, min_points=5):
 
 
 # ==============================================================================
+# 0b. 能区断点检测: 防止多段能谱被"焊"成一个数据集
+# ==============================================================================
+_MIN_JUMP_EV = 5.0          # 相邻点结合能之差的最小绝对跳变阈值 (eV)
+_JUMP_STEP_FACTOR = 25.0    # 或者超过步长中位数的该倍数即视为断点
+
+
+def split_discontinuous_series(x, y, min_jump_ev=_MIN_JUMP_EV, step_factor=_JUMP_STEP_FACTOR):
+    """
+    按能区跳变把一个序列拆成若干连续片段 (片段列表 [(x, y), ...])。
+
+    判据 (保守): 相邻点结合能之差 |Δx| 超过 max(min_jump_ev, step_factor × 步长中位数) 处断开。
+    正常扫描 (含乱序、重复点、粗细步长) 不会被误拆；而两个被拼在一起的能区
+    (如 C 1s 与 O 1s) 之间必然存在远大于步长的跳变，会被拆开。
+    """
+    x_arr = np.asarray(x, dtype=np.float64)
+    y_arr = np.asarray(y, dtype=np.float64)
+    if x_arr.size < 3:
+        return [(x_arr, y_arr)]
+
+    dx = np.abs(np.diff(x_arr))
+    steps = dx[np.isfinite(dx) & (dx > 0.0)]
+    if steps.size == 0:
+        return [(x_arr, y_arr)]
+
+    limit = max(float(min_jump_ev), float(step_factor) * float(np.median(steps)))
+    breaks = np.where(np.isfinite(dx) & (dx > limit))[0]
+    if breaks.size == 0:
+        return [(x_arr, y_arr)]
+
+    cuts = np.unique(breaks + 1)        # dx[i] 是 x[i]→x[i+1] 的跳变 → 在第 i+1 个点前切
+    segments = [(seg_x, seg_y)
+                for seg_x, seg_y in zip(np.split(x_arr, cuts), np.split(y_arr, cuts))
+                if seg_x.size > 0]
+    return segments or [(x_arr, y_arr)]
+
+
+def segment_datasets(name, x_raw, y_raw, min_points=5):
+    """
+    校验清洗数据，并在发现多个能区时拆成多个数据集返回。
+
+    断点拆分在 validate 之后进行，因此每个片段独立受 min_points 约束。
+    """
+    ds = validate_and_clean_dataset(name, x_raw, y_raw, min_points=min_points)
+    if ds is None:
+        return []
+
+    segments = split_discontinuous_series(ds["x"], ds["y"])
+    if len(segments) <= 1:
+        return [ds]
+
+    results = []
+    for idx, (seg_x, seg_y) in enumerate(segments, start=1):
+        seg_ds = validate_and_clean_dataset(f"{name} (段{idx})", seg_x, seg_y, min_points=min_points)
+        if seg_ds:
+            results.append(seg_ds)
+    return results
+
+
+def dedupe_dataset_names(datasets):
+    """同名数据集追加序号，避免下拉框里无法区分 (多段能谱/多通道常见)。"""
+    seen = {}
+    for ds in datasets:
+        base = ds["name"]
+        seen[base] = seen.get(base, 0) + 1
+        if seen[base] > 1:
+            ds["name"] = f"{base} (第{seen[base]}块)"
+    return datasets
+
+
+# ==============================================================================
 # 1. 自适应多通道矩阵分解器 (核心支持单文件多通道)
 # ==============================================================================
 def split_matrix_to_datasets(matrix, base_name="数据", col_names=None):
@@ -63,8 +133,7 @@ def split_matrix_to_datasets(matrix, base_name="数据", col_names=None):
         return results
 
     if n_cols == 2:
-        ds = validate_and_clean_dataset(base_name, matrix[:, 0], matrix[:, 1])
-        return [ds] if ds else []
+        return segment_datasets(base_name, matrix[:, 0], matrix[:, 1])
 
     # 判定是否为 (X1, Y1, X2, Y2...) 成对并列模式
     is_pairwise = False
@@ -100,9 +169,7 @@ def split_matrix_to_datasets(matrix, base_name="数据", col_names=None):
             else:
                 col_label = f"通道 {letter} (列{cx+1}, 列{cy+1})"
 
-            ds = validate_and_clean_dataset(f"{base_name} - {col_label}", matrix[:, cx], matrix[:, cy])
-            if ds:
-                results.append(ds)
+            results.extend(segment_datasets(f"{base_name} - {col_label}", matrix[:, cx], matrix[:, cy]))
     else:
         # 共享结合能模式 (第 0 列为公共 X 轴，第 1 ~ n_cols-1 列均为 Y 轴)
         cx = 0
@@ -112,9 +179,7 @@ def split_matrix_to_datasets(matrix, base_name="数据", col_names=None):
             else:
                 col_label = f"谱线 #{cy} (列1, 列{cy+1})"
 
-            ds = validate_and_clean_dataset(f"{base_name} - {col_label}", matrix[:, cx], matrix[:, cy])
-            if ds:
-                results.append(ds)
+            results.extend(segment_datasets(f"{base_name} - {col_label}", matrix[:, cx], matrix[:, cy]))
 
     return results
 
@@ -172,8 +237,11 @@ def parse_instrument_text_stream(text_stream, default_source_name="文本数据"
                 current_dataset_name = line_strip.replace("[", "").replace("]", "").strip()
             continue
 
-        # 2. 捕获表头列名行 (包含 binding energy / be / 结合能)
+        # 2. 捕获表头列名行 (表头同时是数据块边界: 新表头出现即提交上一块)
         if any(k in line_lower for k in ["binding energy", "b.e.", "结合能", "binding", "kinetic energy", "be (ev)"]):
+            if data_rows:
+                datasets.extend(commit_current_block(current_dataset_name, current_headers, data_rows))
+                data_rows = []
             delimiter = '\t' if '\t' in line_strip else (',' if ',' in line_strip else None)
             current_headers = [h.strip() for h in line_strip.split(delimiter) if h.strip()]
             continue
@@ -199,7 +267,7 @@ def parse_instrument_text_stream(text_stream, default_source_name="文本数据"
     if data_rows:
         datasets.extend(commit_current_block(current_dataset_name, current_headers, data_rows))
 
-    return datasets
+    return dedupe_dataset_names(datasets)
 
 
 # ==============================================================================
@@ -214,7 +282,11 @@ def parse_delimited_matrix(matrix, source_name="文本数据"):
 # ==============================================================================
 def parse_excel_file(file_path):
     datasets = []
-    excel_obj = pd.ExcelFile(file_path)
+    # 先整份读入内存再解析: pandas 会一直持有 Excel 文件句柄，Windows 下会导致该 .xlsx
+    # 在程序退出前无法被删除/覆盖 (用户侧表现为"文件被占用")。
+    with open(file_path, "rb") as fh:
+        buffer = io.BytesIO(fh.read())
+    excel_obj = pd.ExcelFile(buffer)
 
     for sheet_name in excel_obj.sheet_names:
         try:
@@ -295,12 +367,11 @@ def parse_excel_file(file_path):
                             col_label = col_headers[c]
                             is_raw = any(k in col_label.lower() for k in ["raw", "spectrum", "原始", "counts", "cps"])
                             tag = " [推荐拟合]" if is_raw and "m-cl" not in col_label.lower() else ""
-                            ds = validate_and_clean_dataset(f"{sheet_prefix}{col_label}{tag}", x_series, y_series)
-                            if ds:
-                                if is_raw and "m-cl" not in col_label.lower():
-                                    datasets.insert(0, ds)
-                                else:
-                                    datasets.append(ds)
+                            seg_list = segment_datasets(f"{sheet_prefix}{col_label}{tag}", x_series, y_series)
+                            if is_raw and "m-cl" not in col_label.lower():
+                                datasets[0:0] = seg_list      # 原始谱优先，保持段内顺序
+                            else:
+                                datasets.extend(seg_list)
                 elif len(be_col_indices) > 1:
                     # 多结合能成对分块
                     for idx, be_idx in enumerate(be_col_indices):
@@ -309,8 +380,8 @@ def parse_excel_file(file_path):
                         for c in range(be_idx + 1, next_be):
                             y_series = data_df.iloc[:, c]
                             if (pd.notna(x_series) & pd.notna(y_series)).sum() >= 5:
-                                ds = validate_and_clean_dataset(f"{sheet_prefix}{col_headers[c]}", x_series, y_series)
-                                if ds: datasets.append(ds)
+                                datasets.extend(
+                                    segment_datasets(f"{sheet_prefix}{col_headers[c]}", x_series, y_series))
                 else:
                     matrix = data_df.dropna(how='all').dropna(how='all', axis=1).to_numpy()
                     datasets.extend(split_matrix_to_datasets(matrix, base_name=f"{sheet_prefix}数据", col_names=col_headers))
@@ -321,7 +392,7 @@ def parse_excel_file(file_path):
         except Exception:
             continue
 
-    return datasets
+    return dedupe_dataset_names(datasets)
 
 
 # ==============================================================================
@@ -333,6 +404,66 @@ SUPPORTED_FILE_FILTER = (
     "文本/仪器导出数据 (*.txt *.dat *.csv);;"
     "All Files (*)"
 )
+
+# 文本编码候选 (latin1 放最后: 它对任意字节都"解码成功"，必须靠数值行校验兜底)
+_TEXT_ENCODINGS = ("utf-8", "gbk", "big5", "latin1")
+
+
+def _numeric_line_count(text, limit=200):
+    """统计前若干行中"能解析出 ≥2 个数字"的行数，用于判断编码是否解对。"""
+    count = 0
+    for line in text.splitlines()[:limit]:
+        tokens = line.replace(",", " ").split()
+        if len(tokens) < 2:
+            continue
+        digits = 0
+        for tok in tokens:
+            try:
+                float(tok)
+                digits += 1
+            except ValueError:
+                pass
+        if digits >= 2:
+            count += 1
+    return count
+
+
+def decode_text_file(file_path, min_numeric_lines=3):
+    """
+    读取文本并判定其编码，返回 (text, encoding)。
+
+    判定顺序: BOM 优先 (UTF-8 / UTF-16)，否则依次尝试 utf-8 → gbk → big5 → latin1，
+    并要求解出的文本里确实存在数值数据行。此前 latin1 会把 UTF-16 文件"解成功"成乱码，
+    所有行都解析不出数字，最终**静默返回空数据集**，用户完全查不到原因。
+    """
+    with open(file_path, "rb") as fh:
+        raw = fh.read()
+
+    if raw.startswith(b"\xef\xbb\xbf"):
+        candidates = ("utf-8-sig",)
+    elif raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        candidates = ("utf-16",)
+    else:
+        candidates = _TEXT_ENCODINGS
+
+    attempts = []
+    for enc in candidates:
+        try:
+            text = raw.decode(enc)
+        except (UnicodeDecodeError, UnicodeError, LookupError) as exc:
+            attempts.append(f"{enc}: 解码失败({type(exc).__name__})")
+            continue
+        if "\x00" in text:
+            attempts.append(f"{enc}: 含空字符，判定非本编码")
+            continue
+        if _numeric_line_count(text) >= min_numeric_lines:
+            return text, enc
+        attempts.append(f"{enc}: 未识别出数值数据行")
+
+    raise ValueError(
+        "无法解析该文本文件：没有可用的字符编码，或文件中不含数值数据"
+        f"（至少需 {min_numeric_lines} 行数字）。尝试过 → " + "; ".join(attempts))
+
 
 def get_supported_file_filters():
     return SUPPORTED_FILE_FILTER
@@ -347,16 +478,7 @@ def import_datasets_from_file(file_path):
         return parse_excel_file(file_path)
 
     # 2. 文本类格式 (.txt, .dat, .csv 等) 专有流
-    content = None
-    for enc in ['utf-8', 'gbk', 'latin1', 'utf-16']:
-        try:
-            with open(file_path, 'r', encoding=enc) as f:
-                content = f.read()
-            break
-        except Exception:
-            continue
-    if content is None:
-        raise ValueError(f"无法以常见编码解析文件: {file_path}")
+    content, _encoding = decode_text_file(file_path)
 
     file_name = os.path.basename(file_path)
     return parse_instrument_text_stream(content, default_source_name=file_name)

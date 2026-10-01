@@ -1,0 +1,308 @@
+{
+  "symbol": "O",
+  "name": "Oxygen (氧·Morgan标准细分体系)",
+  "notes": "xps_database/elements/o.py - O (氧) 专属物理规范与 1s 全能级组件\n参考文献依据:\nD. J. Morgan et al., Surface and Interface Analysis, 2026, 58, 89-95 (Insight Notes on O 1s).\n\n核心物理原则:\n1. O 1s 属于无自旋裂分的单峰体系 (singlet)。\n2. 金属晶格氧结合能受离子性/共价性强弱主导:\n   - 钙钛矿/碱土/常规过渡金属晶格氧覆盖 528.0 ~ 530.8 eV，高离子性使结合能更低；\n   - 聚阴离子磷酸盐 (PO4/P2O7) 强共价诱导效应使其跃升至 531.0 ~ 532.5 eV；\n3. FWHM 物理差异: 晶格氧较窄 (1.2-1.6 eV)，羟基、碳酸盐及磷酸盐等因构型无序性稍宽 (1.6-2.0 eV)。\n4. 彻底消除“氧空位”伪概念 (空位无电子出射)，还原为金属表面配位羟基 (M-OH)。\n5. UHV 环境下室温物理吸附水高度解离脱附，吸附水仅作为按需可选组件。",
+  "default_range": [
+    525.0,
+    542.0
+  ],
+  "species": {
+    "O_metal_latt": {
+      "name": "金属晶格氧 M-O_latt (~529.5 eV)",
+      "grid_pos": [
+        0,
+        0
+      ],
+      "type": "singlet",
+      "line": "1s",
+      "category": "O_state",
+      "color": [
+        "#e11d48",
+        "#fda4af"
+      ],
+      "label_tex": "{pos:.2f} (M-O)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "M-O_latt 初值 (eV):",
+          "val": 529.5,
+          "min": 528.0,
+          "max": 530.6,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "M-O_latt FWHM (eV):",
+          "val": 1.35,
+          "min": 0.8,
+          "max": 1.8,
+          "step": 0.05
+        }
+      ]
+    },
+    "O_poly_terminal": {
+      "name": "聚阴离子正磷酸/端基氧 P-O-M (~531.1 eV)",
+      "grid_pos": [
+        0,
+        1
+      ],
+      "type": "singlet",
+      "line": "1s",
+      "category": "O_state",
+      "color": [
+        "#0284c7",
+        "#7dd3fc"
+      ],
+      "label_tex": "{pos:.2f} (P-O-M)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "P-O-M 初值 (eV):",
+          "val": 531.1,
+          "min": 530.6,
+          "max": 531.6,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "P-O-M FWHM (eV):",
+          "val": 1.65,
+          "min": 1.0,
+          "max": 2.2,
+          "step": 0.05
+        }
+      ]
+    },
+    "O_poly_bridge": {
+      "name": "焦磷酸桥氧 P-O-P (~531.9 eV)",
+      "grid_pos": [
+        0,
+        2
+      ],
+      "type": "singlet",
+      "line": "1s",
+      "category": "O_state",
+      "color": [
+        "#2563eb",
+        "#93c5fd"
+      ],
+      "label_tex": "{pos:.2f} (P-O-P)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "P-O-P 初值 (eV):",
+          "val": 531.9,
+          "min": 531.5,
+          "max": 532.5,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "P-O-P FWHM (eV):",
+          "val": 1.65,
+          "min": 1.0,
+          "max": 2.2,
+          "step": 0.05
+        }
+      ]
+    },
+    "O_surface_moh": {
+      "name": "表面金属羟基 M-OH (~531.2 eV)",
+      "grid_pos": [
+        1,
+        0
+      ],
+      "type": "singlet",
+      "line": "1s",
+      "category": "O_state",
+      "color": [
+        "#d97706",
+        "#fcd34d"
+      ],
+      "label_tex": "{pos:.2f} (M-OH)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "M-OH 初值 (eV):",
+          "val": 531.2,
+          "min": 530.8,
+          "max": 532.0,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "M-OH FWHM (eV):",
+          "val": 1.75,
+          "min": 1.1,
+          "max": 2.3,
+          "step": 0.05
+        }
+      ]
+    },
+    "O_CO3": {
+      "name": "无机碳酸盐 CO3 2- (~531.8 eV)",
+      "grid_pos": [
+        1,
+        1
+      ],
+      "type": "singlet",
+      "line": "1s",
+      "category": "O_state",
+      "color": [
+        "#7c3aed",
+        "#c4b5fd"
+      ],
+      "label_tex": "{pos:.2f} (CO3 2-)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "CO3 2- 初值 (eV):",
+          "val": 531.8,
+          "min": 531.2,
+          "max": 532.4,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "CO3 2- FWHM (eV):",
+          "val": 1.65,
+          "min": 1.0,
+          "max": 2.2,
+          "step": 0.05
+        }
+      ]
+    },
+    "O_organic_C": {
+      "name": "表面碳层 C-O / C=O (~532.8 eV)",
+      "grid_pos": [
+        1,
+        2
+      ],
+      "type": "singlet",
+      "line": "1s",
+      "category": "O_state",
+      "color": [
+        "#059669",
+        "#6ee7b7"
+      ],
+      "label_tex": "{pos:.2f} (C-O)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "C-O 初值 (eV):",
+          "val": 532.8,
+          "min": 532.3,
+          "max": 533.4,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "C-O FWHM (eV):",
+          "val": 1.55,
+          "min": 0.9,
+          "max": 2.4,
+          "step": 0.05
+        }
+      ]
+    },
+    "O_ester": {
+      "name": "羧酸/酯基 O-C=O (~533.6 eV)",
+      "grid_pos": [
+        2,
+        0
+      ],
+      "type": "singlet",
+      "line": "1s",
+      "category": "O_state",
+      "color": [
+        "#ea580c",
+        "#fb923c"
+      ],
+      "label_tex": "{pos:.2f} (O-C=O)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "O-C=O 初值 (eV):",
+          "val": 533.6,
+          "min": 533.1,
+          "max": 534.3,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "O-C=O FWHM (eV):",
+          "val": 1.5,
+          "min": 0.8,
+          "max": 2.3,
+          "step": 0.05
+        }
+      ]
+    },
+    "O_H2O_ads": {
+      "name": "吸附水/水化分子 H2O_ads (~534.5 eV)",
+      "grid_pos": [
+        2,
+        1
+      ],
+      "type": "singlet",
+      "line": "1s",
+      "category": "O_state",
+      "color": [
+        "#0891b2",
+        "#a5f3fc"
+      ],
+      "label_tex": "{pos:.2f} (H2O_ads)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "H2O_ads 初值 (eV):",
+          "val": 534.5,
+          "min": 533.8,
+          "max": 535.5,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "H2O_ads FWHM (eV):",
+          "val": 1.65,
+          "min": 0.9,
+          "max": 2.5,
+          "step": 0.05
+        }
+      ]
+    },
+    "O_loss": {
+      "name": "能量损失峰 Plasmon (~536.5 eV)",
+      "grid_pos": [
+        2,
+        2
+      ],
+      "type": "singlet",
+      "line": "1s",
+      "category": "O_sat",
+      "color": [
+        "#64748b",
+        "#cbd5e1"
+      ],
+      "label_tex": "{pos:.2f} (Plasmon)",
+      "params": [
+        {
+          "id": "pos",
+          "label": "Plasmon 初值 (eV):",
+          "val": 536.5,
+          "min": 535.0,
+          "max": 539.0,
+          "step": 0.05
+        },
+        {
+          "id": "fwhm",
+          "label": "Plasmon FWHM (eV):",
+          "val": 2.2,
+          "min": 1.0,
+          "max": 4.5,
+          "step": 0.05
+        }
+      ]
+    }
+  }
+}
