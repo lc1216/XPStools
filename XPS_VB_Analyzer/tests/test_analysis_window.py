@@ -128,6 +128,7 @@ def test_window_leaves_background_room_beyond_each_peak():
 # 2. 单能区元素必须保持专家给定的 DEFAULT_RANGE（不得收窄）
 # --------------------------------------------------------------------------
 def test_single_region_elements_keep_expert_default_window():
+    """单能区元素：窗口沿用专家区间（不得窄于它），但允许按物种余量向外扩。"""
     checked = []
     for sym, mod in ALL_ELEMENT_MODULES.items():
         if not _is_single_region(mod):
@@ -135,8 +136,8 @@ def test_single_region_elements_keep_expert_default_window():
         d_lo, d_hi = mod.DEFAULT_RANGE
         for key in mod.SPECIES_DEFINITIONS:
             window = element_analysis_window(mod, [key])
-            assert window == (float(d_lo), float(d_hi)), (
-                f"{sym}/{key}: 窗口被改成 {window}，应保持 DEFAULT_RANGE {(d_lo, d_hi)}")
+            assert window[0] <= float(d_lo) + 1e-6 and window[1] >= float(d_hi) - 1e-6, (
+                f"{sym}/{key}: 窗口 {window} 比 DEFAULT_RANGE {(d_lo, d_hi)} 更窄")
             checked.append(f"{sym}/{key}")
     assert len(checked) > 200, f"仅覆盖 {len(checked)} 个物种"
 
@@ -146,8 +147,35 @@ def test_multi_species_selection_inside_same_region_keeps_default_window():
                       ("C", ["C_sp2", "C_O", "C_sat_pi"]),
                       ("Co", ["Co2+_main", "Co3+_main", "Co2+_sat1"])]:
         mod = ALL_ELEMENT_MODULES[sym]
-        assert element_analysis_window(mod, keys) == (float(mod.DEFAULT_RANGE[0]),
-                                                     float(mod.DEFAULT_RANGE[1]))
+        window = element_analysis_window(mod, keys)
+        d_lo, d_hi = (float(mod.DEFAULT_RANGE[0]), float(mod.DEFAULT_RANGE[1]))
+        # 沿用专家区间（不得窄于它），但允许按物种余量向外扩
+        assert window[0] <= d_lo + 1e-6 and window[1] >= d_hi - 1e-6, (
+            f"{sym}: 窗口 {window} 比 DEFAULT_RANGE {(d_lo, d_hi)} 更窄")
+
+
+def test_window_never_cuts_a_peak_tail():
+    """
+    窗口必须覆盖每个所选物种自身的「峰位跨度 + 背景余量」(species_analysis_window)。
+
+    背景（实测 Fe2p 数据）: 早期实现只要物种中心落在 DEFAULT_RANGE 内就直接返回
+    DEFAULT_RANGE，于是默认区间偏窄的元素会把峰尾切掉。Fe 2p 默认 706~736 而主峰在
+    708.5 eV（FWHM 1.85~2.8），低结合能侧只留 3.3 eV，尾巴被切在 706：
+        窗口 706~736 → R²=0.9315，窗口 700~740 → R²=0.9690（同一模型、同一背景）。
+    因此"沿用 DEFAULT_RANGE"必须以"不切尾"为前提 —— 取两者并集。
+    """
+    problems = []
+    for sym, mod in ALL_ELEMENT_MODULES.items():
+        for key, spec in mod.SPECIES_DEFINITIONS.items():
+            derived = species_analysis_window(spec)
+            window = element_analysis_window(mod, [key])
+            if derived is None or window is None:
+                continue
+            if window[0] > derived[0] + 1e-6 or window[1] < derived[1] - 1e-6:
+                problems.append(
+                    f"{sym}/{key}: 窗口 {tuple(round(v, 2) for v in window)} "
+                    f"切掉了物种派生窗口 {tuple(round(v, 2) for v in derived)}")
+    assert not problems, "有物种的峰尾被窗口切掉:\n  " + "\n  ".join(problems[:20])
 
 
 # --------------------------------------------------------------------------
@@ -178,15 +206,17 @@ def test_cross_region_elements_use_selected_species_not_default():
                 f"{sym}/{key}: 窗口 {window} 仍并入了无关默认能区 {(d_lo, d_hi)}")
             assert window != (float(d_lo), float(d_hi))
         else:
-            assert window == (float(d_lo), float(d_hi)), (
-                f"{sym}/{key}: 位于默认能区内，应沿用 DEFAULT_RANGE，实际 {window}")
+            # 物种在默认能区内 → 沿用专家区间，但允许按物种余量向外扩（不得切尾）
+            assert window[0] <= float(d_lo) + 1e-6 and window[1] >= float(d_hi) - 1e-6, (
+                f"{sym}/{key}: 窗口 {window} 比 DEFAULT_RANGE {(d_lo, d_hi)} 更窄")
 
 
 def test_ce_3d_and_ce_4d_get_different_windows():
     mod = ALL_ELEMENT_MODULES["Ce"]
     w_3d = element_analysis_window(mod, ["Ce4+_3d_v_u"])
     w_4d = element_analysis_window(mod, ["Ce4+_4d"])
-    assert w_4d == (102.0, 128.0)
+    # 4d 沿用专家区间（允许按物种余量向外扩）
+    assert w_4d[0] <= 102.0 + 1e-6 and w_4d[1] >= 128.0 - 1e-6, w_4d
     assert w_3d[0] > 800.0, f"Ce 3d 窗口 {w_3d} 不应落在 4d 能区"
     assert not (w_3d[0] <= 102.0 <= w_3d[1])
 

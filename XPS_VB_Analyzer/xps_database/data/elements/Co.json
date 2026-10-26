@@ -32,24 +32,24 @@
           "id": "pos",
           "label": "Co 3+ 2p3/2 初值 (eV):",
           "val": 781.3,
-          "min": 780.6,
-          "max": 781.8,
+          "min": 779.6,
+          "max": 782.2,
           "step": 0.05
         },
         {
           "id": "fwhm",
           "label": "Co 3+ FWHM (eV):",
           "val": 2.0,
-          "min": 1.4,
-          "max": 2.5,
+          "min": 0.9,
+          "max": 3.2,
           "step": 0.05
         },
         {
           "id": "split",
           "label": "裂分能 (Split):",
           "val": 15.35,
-          "min": 15.0,
-          "max": 15.6,
+          "min": 14.6,
+          "max": 16.4,
           "step": 0.01
         }
       ]
@@ -79,24 +79,24 @@
           "id": "pos",
           "label": "Co 2+ 2p3/2 初值 (eV):",
           "val": 782.1,
-          "min": 781.5,
-          "max": 782.9,
+          "min": 780.4,
+          "max": 783.0,
           "step": 0.05
         },
         {
           "id": "fwhm",
           "label": "Co 2+ FWHM (eV):",
           "val": 2.0,
-          "min": 1.4,
-          "max": 2.6,
+          "min": 0.9,
+          "max": 3.4,
           "step": 0.05
         },
         {
           "id": "split",
           "label": "裂分能 (Split):",
           "val": 15.7,
-          "min": 15.4,
-          "max": 15.95,
+          "min": 15.0,
+          "max": 16.6,
           "step": 0.01
         }
       ]
@@ -123,8 +123,8 @@
           "id": "pos",
           "label": "Sat 1 初值 (eV):",
           "val": 785.1,
-          "min": 784.0,
-          "max": 786.5,
+          "min": 783.6,
+          "max": 787.0,
           "step": 0.05
         },
         {
@@ -132,15 +132,15 @@
           "label": "Sat 1 FWHM (eV):",
           "val": 2.6,
           "min": 1.2,
-          "max": 4.5,
+          "max": 4.6,
           "step": 0.05
         },
         {
           "id": "split",
           "label": "裂分能 (Split):",
           "val": 15.65,
-          "min": 15.2,
-          "max": 16.0,
+          "min": 15.0,
+          "max": 16.6,
           "step": 0.01
         }
       ]
@@ -167,8 +167,8 @@
           "id": "pos",
           "label": "Sat 2 初值 (eV):",
           "val": 788.2,
-          "min": 787.0,
-          "max": 789.8,
+          "min": 786.8,
+          "max": 790.2,
           "step": 0.05
         },
         {
@@ -176,15 +176,15 @@
           "label": "Sat 2 FWHM (eV):",
           "val": 2.8,
           "min": 1.4,
-          "max": 4.5,
+          "max": 4.6,
           "step": 0.05
         },
         {
           "id": "split",
           "label": "裂分能 (Split):",
           "val": 15.65,
-          "min": 15.2,
-          "max": 16.0,
+          "min": 15.0,
+          "max": 16.6,
           "step": 0.01
         }
       ]

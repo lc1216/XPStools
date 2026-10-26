@@ -17,7 +17,7 @@
       "line": "2p",
       "category": "Fe_state",
       "branching_ratio": 0.55,
-      "ck_broadening": 1.25,
+      "ck_broadening": 1.35,
       "color": [
         "#0284c7",
         "#38bdf8"
@@ -28,24 +28,24 @@
           "id": "pos",
           "label": "Fe2+ 2p3/2 初值 (eV):",
           "val": 709.3,
-          "min": 708.5,
-          "max": 710.2,
+          "min": 707.6,
+          "max": 710.6,
           "step": 0.05
         },
         {
           "id": "fwhm",
           "label": "Fe2+ FWHM (eV):",
           "val": 1.85,
-          "min": 1.0,
-          "max": 2.8,
+          "min": 0.8,
+          "max": 3.0,
           "step": 0.05
         },
         {
           "id": "split",
           "label": "Fe2+ 裂分能 (Split):",
           "val": 13.2,
-          "min": 13.1,
-          "max": 13.3,
+          "min": 12.4,
+          "max": 13.6,
           "step": 0.01
         }
       ]
@@ -60,7 +60,7 @@
       "line": "2p",
       "category": "Fe_state",
       "branching_ratio": 0.55,
-      "ck_broadening": 1.25,
+      "ck_broadening": 1.35,
       "color": [
         "#ea580c",
         "#fb923c"
@@ -71,24 +71,24 @@
           "id": "pos",
           "label": "Fe3+ 2p3/2 初值 (eV):",
           "val": 711.0,
-          "min": 710.3,
-          "max": 711.8,
+          "min": 709.8,
+          "max": 712.6,
           "step": 0.05
         },
         {
           "id": "fwhm",
           "label": "Fe3+ FWHM (eV):",
           "val": 2.3,
-          "min": 1.0,
-          "max": 3.2,
+          "min": 0.8,
+          "max": 3.4,
           "step": 0.05
         },
         {
           "id": "split",
           "label": "Fe3+ 裂分能 (Split):",
           "val": 13.55,
-          "min": 13.48,
-          "max": 13.65,
+          "min": 12.6,
+          "max": 14.2,
           "step": 0.01
         }
       ]
@@ -114,16 +114,16 @@
           "id": "pos",
           "label": "Fe2+ Sat 初值 (eV):",
           "val": 715.5,
-          "min": 714.5,
-          "max": 716.8,
+          "min": 713.5,
+          "max": 717.8,
           "step": 0.05
         },
         {
           "id": "fwhm",
           "label": "Fe2+ Sat FWHM (eV):",
           "val": 3.2,
-          "min": 1.8,
-          "max": 4.5,
+          "min": 1.4,
+          "max": 5.0,
           "step": 0.05
         }
       ]
@@ -149,16 +149,16 @@
           "id": "pos",
           "label": "Fe3+ Sat 初值 (eV):",
           "val": 719.0,
-          "min": 717.8,
-          "max": 720.5,
+          "min": 717.0,
+          "max": 721.5,
           "step": 0.05
         },
         {
           "id": "fwhm",
           "label": "Fe3+ Sat FWHM (eV):",
           "val": 3.2,
-          "min": 1.8,
-          "max": 4.2,
+          "min": 1.4,
+          "max": 5.0,
           "step": 0.05
         }
       ]
@@ -175,7 +175,7 @@
       "parent_key": "Fe2+_main",
       "sat_ratio_max": 0.4,
       "branching_ratio": 0.5,
-      "ck_broadening": 1.25,
+      "ck_broadening": 1.35,
       "color": [
         "#059669",
         "#34d399"
@@ -186,24 +186,24 @@
           "id": "pos",
           "label": "Fe2+ Sat 2p3/2 (eV):",
           "val": 715.5,
-          "min": 714.5,
-          "max": 716.8,
+          "min": 713.5,
+          "max": 717.8,
           "step": 0.05
         },
         {
           "id": "fwhm",
           "label": "Fe2+ Sat FWHM (eV):",
           "val": 3.2,
-          "min": 1.8,
-          "max": 4.5,
+          "min": 1.4,
+          "max": 5.0,
           "step": 0.05
         },
         {
           "id": "split",
           "label": "裂分能 (Split):",
           "val": 13.2,
-          "min": 13.1,
-          "max": 13.3,
+          "min": 12.4,
+          "max": 13.6,
           "step": 0.01
         }
       ]
@@ -220,7 +220,7 @@
       "parent_key": "Fe3+_main",
       "sat_ratio_max": 0.45,
       "branching_ratio": 0.5,
-      "ck_broadening": 1.25,
+      "ck_broadening": 1.35,
       "color": [
         "#d97706",
         "#fcd34d"
@@ -231,24 +231,24 @@
           "id": "pos",
           "label": "Fe3+ Sat 2p3/2 (eV):",
           "val": 719.0,
-          "min": 717.8,
-          "max": 720.5,
+          "min": 717.0,
+          "max": 721.5,
           "step": 0.05
         },
         {
           "id": "fwhm",
           "label": "Fe3+ Sat FWHM (eV):",
           "val": 3.2,
-          "min": 1.8,
-          "max": 4.2,
+          "min": 1.4,
+          "max": 5.0,
           "step": 0.05
         },
         {
           "id": "split",
           "label": "裂分能 (Split):",
           "val": 13.55,
-          "min": 13.48,
-          "max": 13.65,
+          "min": 12.6,
+          "max": 14.2,
           "step": 0.01
         }
       ]
@@ -263,7 +263,7 @@
       "line": "2p",
       "category": "Fe_state",
       "branching_ratio": 0.55,
-      "ck_broadening": 1.25,
+      "ck_broadening": 1.35,
       "color": [
         "#ea580c",
         "#fb923c"
@@ -280,16 +280,16 @@
           "id": "pos",
           "label": "Fe3+ 主峰参考 (eV):",
           "val": 711.0,
-          "min": 710.3,
-          "max": 711.8,
+          "min": 709.8,
+          "max": 712.6,
           "step": 0.05
         },
         {
           "id": "fwhm",
           "label": "Fe3+ FWHM (eV):",
           "val": 2.3,
-          "min": 1.0,
-          "max": 3.2,
+          "min": 0.8,
+          "max": 3.4,
           "step": 0.05
         },
         {
@@ -312,8 +312,8 @@
           "id": "split",
           "label": "裂分能 (Split):",
           "val": 13.55,
-          "min": 13.48,
-          "max": 13.65,
+          "min": 12.6,
+          "max": 14.2,
           "step": 0.01
         }
       ]

@@ -104,11 +104,18 @@ def element_analysis_window(module, selected_keys):
 
     center_lo = min(c[0] for c, _ in pairs)
     center_hi = max(c[1] for c, _ in pairs)
+    derived_lo = min(w[0] for _, w in pairs)
+    derived_hi = max(w[1] for _, w in pairs)
     if default and len(default) >= 2:
-        if center_lo >= float(default[0]) - _FIT_EPS and center_hi <= float(default[1]) + _FIT_EPS:
-            return float(default[0]), float(default[1])
+        d_lo, d_hi = float(default[0]), float(default[1])
+        if center_lo >= d_lo - _FIT_EPS and center_hi <= d_hi + _FIT_EPS:
+            # 沿用专家给定区间，但**绝不切掉**按物种算出的背景余量：
+            # 早期直接返回 DEFAULT_RANGE，只要它的边缘比余量窄，峰尾就会被切
+            # （实测 Fe 2p: 默认 706~736 而主峰 708.5、FWHM 1.85~2.8 → R² 0.9315；
+            #   扩到 700~740 → 0.9690，同一模型同一背景）。
+            return min(d_lo, derived_lo), max(d_hi, derived_hi)
 
-    return min(w[0] for _, w in pairs), max(w[1] for _, w in pairs)
+    return derived_lo, derived_hi
 
 
 def selection_analysis_window(active_selection, modules=None):

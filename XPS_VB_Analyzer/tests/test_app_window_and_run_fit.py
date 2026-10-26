@@ -85,11 +85,15 @@ def test_app_applies_ce_3d_window_instead_of_4d_default():
 
 
 def test_app_keeps_mo_window_as_before():
+    """单能区元素沿用专家区间；但窗口可能按物种背景余量向外扩（不得窄于 DEFAULT_RANGE）。"""
     win = _make_app()
     try:
         win.active_selection = {"Mo": ["Mo4+"]}
         win.rebuild_active_system()
-        assert (win.ui.spin_range_min.value(), win.ui.spin_range_max.value()) == (225.0, 240.0)
+        lo, hi = win.ui.spin_range_min.value(), win.ui.spin_range_max.value()
+        assert lo <= 225.0 + 1e-6 and hi >= 240.0 - 1e-6, (
+            f"Mo 窗口 ({lo}, {hi}) 比 DEFAULT_RANGE (225, 240) 更窄")
+        assert hi - lo < 40.0, f"Mo 窗口 ({lo}, {hi}) 过宽，像是并进了别的能区"
     finally:
         win.close()
 
@@ -299,7 +303,7 @@ if __name__ == "__main__":
             print(f"SKIP  {name}: {exc}")
         except Exception as exc:                      # noqa: BLE001
             failed.append(name)
-            print(f"FAIL  {name}: {type(exc).__name__}: {str(exc).splitlines()[0]}")
+            print(f"FAIL  {name}: {type(exc).__name__}: {(str(exc).splitlines() or [chr(34)+chr(34)])[0]}")
     print(f"\n{len(tests) - len(failed) - len(skipped)}/{len(tests)} passed, {len(skipped)} skipped")
     if failed:
         print("failed:", ", ".join(failed))
